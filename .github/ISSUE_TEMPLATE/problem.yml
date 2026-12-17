@@ -1,0 +1,20 @@
+name: Something does not work
+description: Setup, connecting an AI, searching or saving
+labels: [problem]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is **public**. Leave out your notes, your 2mem address and anything private.
+        Have you looked at [When something goes wrong](https://github.com/brandonmead/2mem/blob/main/guide/help.md)?
+        Everything is read, but a reply or a fix is not promised.
+  - type: textarea
+    id: what
+    attributes: { label: What did you do, and what happened?, description: Include the exact message if there was one. }
+    validations: { required: true }
+  - type: input
+    id: where
+    attributes: { label: Where were you?, placeholder: "Setup step 2, or Claude on my phone" }
+  - type: input
+    id: version
+    attributes: { label: Version, description: Shown at the end of your 2mem page. }

@@ -1,0 +1,29 @@
+# In your own copy of the 2mem code: puts the newest version in. Press "Run workflow" to use it.
+# Cloudflare then notices the change and starts the new version by itself.
+name: Update 2mem
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Put the newest version in this copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh auth setup-git
+          git clone --quiet --depth 1 https://github.com/brandonmead/2mem.git new
+          git clone --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" mine
+          test -f new/service/cloudflare.config.ts
+          version=$(node -p 'require("./new/service/package.json").version')
+          # Everything is replaced, except this button: GitHub does not let it change itself.
+          rsync -a --delete --exclude .git --exclude .github new/service/ mine/
+          cd mine
+          git add -A
+          if git diff --cached --quiet; then echo "You already have version $version."; exit 0; fi
+          git -c user.name='2mem update' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "Update 2mem to $version"
+          git push --quiet
+          echo "Version $version is in place. Cloudflare starts it in a few minutes."

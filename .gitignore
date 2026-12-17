@@ -1,5 +1,7 @@
-__pycache__/
 .DS_Store
-# Obsidian: per-device vault state (setup/obsidian/ holds the starter config) and its local trash.
-.obsidian/
-.trash/
+node_modules/
+dist/
+.wrangler/
+.cloudflare/
+.dev.vars
+.env

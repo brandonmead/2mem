@@ -1,0 +1,279 @@
+// Where every request arrives: an AI at /mcp, the sign-in of an AI, or the owner in a browser.
+import { AuthorizationError, CimdFetchError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import pkg from "../package.json" with { type: "json" };
+import { GitHub } from "./github.js";
+import { catchUp, setAsideNotes } from "./map.js";
+import { handleMcp } from "./mcp.js";
+import { learn } from "./meaning.js";
+import * as O from "./owner.js";
+import * as P from "./pages.js";
+import { answerAsk } from "./save.js";
+import { PROJECT } from "./starter.js";
+import { SignInStore, loadMeta, setMeta, sha256, sweep } from "./store.js";
+import { zoneName } from "./time.js";
+
+const now = () => Math.floor(Date.now() / 1000);
+const read = (v) => (v ? JSON.parse(v) : undefined);
+
+/** Everything a request needs, from one read of the database. */
+async function load(env, request) {
+  const meta = await loadMeta(env.DB);
+  const url = request && new URL(request.url);
+  const state = { app: read(meta.app), repo: read(meta.repo), token: read(meta.token) };
+  const api = env.GITHUB_API ?? "https://api.github.com";
+  return {
+    db: env.DB, meta, state, request, url, origin: url?.origin, api, web: env.GITHUB_WEB ?? "https://github.com", fetcher: (...a) => fetch(...a),
+    session: (app, open = false) => ({
+      db: env.DB, ai: env.AI, meta, app, open, origin: url?.origin, areas: read(meta.areas) ?? [], isPublic: meta.public === "yes",
+      newer: isNewer(meta.latest, pkg.version) ? meta.latest : "", gh: new GitHub({ db: env.DB, api, state }),
+    }),
+  };
+}
+
+export function isNewer(a, b) {
+  const [x, y] = [a, b].map((v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? "")?.slice(1).map(Number));
+  if (!x || !y) return false;
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
+/** The AI's requests. The sign-in library has already checked who is asking. */
+const ai = {
+  async fetch(request, env, ctx) {
+    return handleMcp(request, async () => {
+      const c = await load(env, request);
+      if (!c.state.repo) return null;
+      const app = await env.DB.prepare("SELECT * FROM apps WHERE id = ?").bind(String(ctx.props?.app ?? "")).first();
+      if (!app) return null;
+      const confidential = app.confidential === 1;
+      const s = c.session({ id: app.id, name: app.name, confidential }, confidential && app.open_until > now());
+      return Object.assign(s, { later: (work) => ctx.waitUntil(work.catch((e) => console.warn("after a save", String(e?.message ?? e)))) });
+    });
+  },
+};
+
+const pages = {
+  async fetch(request, env) {
+    try { return await route(await load(env, request), env); } catch (e) {
+      if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);
+      if (e instanceof AuthorizationError) return P.message("That did not work", `${e.description} Start again from your AI.`, { status: 400 });
+      if (e instanceof CimdFetchError) return P.message("That did not work", "2mem could not check who made this app. Start again from your AI.", { status: 400 });
+      if (e?.status) return P.message("GitHub did not answer as expected", e.message, { status: 502, again: "/" });
+      console.error("page failed", e?.stack ?? e);
+      return P.message("Something went wrong", "Nothing was lost. Try again in a minute.", { status: 500, again: "/" });
+    }
+  },
+};
+
+async function route(c, env) {
+  const { request, url, state } = c;
+  const path = url.pathname, post = request.method === "POST";
+  if (post ? !O.ownForm(request, c.origin) : request.method !== "GET") return P.message("Not allowed", "This can only be done from your own 2mem page.", { status: 403 });
+
+  if (!state.app) {
+    if (path === "/setup/app") return O.afterConnect(c);
+    return path === "/" ? O.connect(c) : O.redirect("/");
+  }
+  if (path === "/sign-in") return O.signIn(c);
+  if (path === "/signed-in") return O.afterSignIn(c);
+  if (path === "/setup/app") return O.redirect("/");
+  if (!(await O.signedIn(c))) {
+    if (post) return P.message("Please sign in again", "Your sign-in has ended. Nothing was changed.", { status: 401, again: "/sign-in?to=/" });
+    return path === "/" ? P.welcomePage() : O.redirect(`/sign-in?to=${encodeURIComponent(path + url.search)}`);
+  }
+
+  // From here on it is the owner.
+  if (path === "/sign-out" && post) return O.signOut(c);
+  if (path === "/setup/repo") return O.afterChoose(c);
+  if (path === "/setup/files" && post) return O.startFiles(c);
+  if (path === "/setup/use" && post) return O.afterChoose(c, { confirmed: true });
+  if (!state.repo || (path === "/" && url.searchParams.has("choose"))) return path === "/" ? O.choose(c) : O.redirect("/");
+  if (path === "/") return home(c);
+  if (path === "/authorize") return post ? consented(c, env) : consent(c, env);
+  if (path === "/progress" && post) return progress(c);
+  const ask = /^\/approve\/([\w-]{10,40})$/.exec(path);
+  if (ask) return post ? answer(c, ask[1]) : showAsk(c, ask[1]);
+  if (path === "/done" && post) {
+    await setMeta(c.db, "welcomed", "yes").run();
+    return (await c.request.formData()).get("out") ? O.signOut(c) : O.redirect("/");
+  }
+  if (path === "/apps" && post) return changeApp(c, env);
+  if (path === "/check" && post) { await O.checkRepository(c.db, c.session().gh); return O.redirect("/"); }
+  if (path === "/rebuild" && post) {
+    await c.db.batch([c.db.prepare("UPDATE documents SET sha = '', updated = NULL"), c.db.prepare("DELETE FROM meanings"), setMeta(c.db, "head", null), setMeta(c.db, "settings_sha", null)]);
+    return O.redirect("/");
+  }
+  return P.message("Not here", "There is nothing at this address.", { status: 404 });
+}
+
+/** Where the owner is in the setup: adding an AI, trying it, seeing that it worked, or finished. */
+const stepOf = (c, apps) => (!apps ? "ai" : c.meta.welcomed ? "home" : c.meta.first ? "won" : "try");
+
+async function home(c) {
+  const [apps, asks] = (await c.db.batch([
+    c.db.prepare("SELECT id, name, host, confidential, open_until, created FROM apps ORDER BY created"),
+    c.db.prepare("SELECT id, title FROM asks WHERE state = 'waiting' AND created > ? ORDER BY created DESC LIMIT 20").bind(now() - 86400),
+  ])).map((r) => r.results);
+  const s = c.session();
+  return P.homePage({
+    aside: await setAsideNotes(c.db),
+    step: stepOf(c, apps.length), first: read(c.meta.first), asks, origin: c.origin, github: c.web, repo: c.state.repo, isPublic: s.isPublic, version: pkg.version, newer: s.newer, project: PROJECT, zone: c.meta.zone,
+    apps: apps.map((a) => ({ ...a, open: a.confidential && a.open_until > now() })),
+  });
+}
+
+async function progress(c) {
+  const s = c.session();
+  const zone = zoneName((await c.request.formData().catch(() => null))?.get("zone"));
+  if (zone && zone !== c.meta.zone) await setMeta(c.db, "zone", zone).run();
+  const step = stepOf(c, (await c.db.prepare("SELECT count(*) AS n FROM apps").first()).n);
+  try {
+    const { left } = await catchUp(s);
+    const { v } = (await c.db.prepare("SELECT v FROM meta WHERE k = 'progress'").first()) ?? { v: '{"done":0,"total":0}' };
+    return Response.json({ ...JSON.parse(v), left, learning: left ? null : await learn(s), step });
+  } catch (e) {
+    if (!e.status) throw e;
+    return Response.json({ error: e.message, step });
+  }
+}
+
+/** Another app's sign-in: show who is asking, then connect it once the owner says yes. */
+async function consent(c, env) {
+  const request = await env.OAUTH_PROVIDER.parseAuthRequest(c.request);
+  const details = await env.OAUTH_PROVIDER.describeConsent(request);
+  const { handle, headers } = await env.OAUTH_PROVIDER.beginConsent(request);
+  return P.consentPage(details, handle, headers, new URL(request.redirectUri).origin, await connected(c, request.clientId));
+}
+
+/** The connections this app already has. Claude, for one, introduces itself the same way for every person and account. */
+const connected = async (c, client) => (await c.db.prepare("SELECT id, name FROM apps WHERE client = ? ORDER BY created, id").bind(client).all()).results;
+const oneLine = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+
+async function consented(c, env) {
+  const form = await c.request.formData(), handle = String(form.get("handle") ?? "");
+  const decision = String(form.get("decision") ?? "");
+  if (!/^(?:approve|another|same:\w+)$/.test(decision)) {
+    const { headers } = await env.OAUTH_PROVIDER.denyConsent(c.request, handle);
+    return new Response(null, { status: 302, headers });
+  }
+  const { request, headers } = await env.OAUTH_PROVIDER.approveConsent(c.request, handle, { scope: ["notes"] });
+  const details = await env.OAUTH_PROVIDER.describeConsent(request);
+  // Every account gets its own entry, so that confidential notes and "Disconnect" apply to that account alone.
+  const host = new URL(request.redirectUri).hostname, known = await connected(c, request.clientId), another = decision === "another" && known.length > 0;
+  const again = another ? null : known.find((a) => decision === `same:${a.id}`) ?? known[0];
+  const id = again?.id ?? (await sha256(another ? `${request.clientId} ${crypto.randomUUID()}` : request.clientId)).slice(0, 20);
+  const name = again?.name ?? ((another && oneLine(form.get("label"))) || oneLine(details.clientName) || "An AI");
+  await c.db.prepare(`INSERT INTO apps (id, client, name, host, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+    confidential = CASE WHEN host = excluded.host THEN confidential ELSE 0 END, open_until = 0, host = excluded.host, created = excluded.created`)
+    .bind(id, request.clientId, name, host, now()).run();
+  const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({ request, userId: String(c.state.app.owner.id), metadata: { app: id }, scope: ["notes"], props: { app: id },
+    // The same account can be signed in on a second computer, and another account must not sign this one out.
+    revokeExistingGrants: false });
+  headers.set("Location", redirectTo);
+  return new Response(null, { status: 302, headers });
+}
+
+async function changeApp(c, env) {
+  const form = await c.request.formData(), id = String(form.get("id") ?? "");
+  const app = await c.db.prepare("SELECT * FROM apps WHERE id = ?").bind(id).first();
+  if (!app) return O.redirect("/");
+  const set = (sql, ...v) => c.db.prepare(`UPDATE apps SET ${sql} WHERE id = ?`).bind(...v, id).run();
+  switch (form.get("do")) {
+    case "confidential-on": await set("confidential = 1"); break;
+    case "confidential-off": await set("confidential = 0, open_until = 0"); break;
+    case "close": await set("open_until = 0"); break;
+    case "disconnect":
+      // Removing it here ends its access at once; the rest is tidying up.
+      await c.db.prepare("DELETE FROM apps WHERE id = ?").bind(id).run();
+      if (!(await connected(c, app.client)).length) await env.OAUTH_PROVIDER.deleteClient(app.client);
+      else await endSignIns(c, env, id);
+      break;
+    default:
+  }
+  return O.redirect("/");
+}
+
+/** Another account still uses the same app, so only this connection's sign-ins go. */
+async function endSignIns(c, env, id) {
+  const owner = String(c.state.app.owner.id);
+  for (let cursor; ;) {
+    const page = await env.OAUTH_PROVIDER.listUserGrants(owner, { cursor });
+    for (const g of page.items) if (g.metadata?.app === id) await env.OAUTH_PROVIDER.revokeGrant(g.id, owner);
+    if (!(cursor = page.cursor)) return;
+  }
+}
+
+async function showAsk(c, id) {
+  const ask = await c.db.prepare("SELECT * FROM asks WHERE id = ? AND created > ?").bind(id, now() - 86400).first();
+  if (!ask) return P.answeredPage({ state: "gone", text: "This question is no longer open. Ask your AI to try again." });
+  if (ask.state !== "waiting") return P.answeredPage({ state: ask.state, text: ask.result });
+  return P.askPage(ask, await c.db.prepare("SELECT name FROM apps WHERE id = ?").bind(ask.app).first());
+}
+
+async function answer(c, id) {
+  const yes = (await c.request.formData()).get("answer") === "yes";
+  const ask = await c.db.prepare("SELECT app FROM asks WHERE id = ?").bind(id).first();
+  const app = ask && (await c.db.prepare("SELECT * FROM apps WHERE id = ?").bind(ask.app).first());
+  if (yes && !app) return P.answeredPage({ state: "gone", text: "The AI that asked for this is no longer connected, so nothing was changed." });
+  // The change runs with the same view the AI had, so it cannot reach more than was shown.
+  const open = !!app && app.confidential === 1 && app.open_until > now();
+  return P.answeredPage(await answerAsk(c.session({ id: app?.id, name: app?.name, confidential: app?.confidential === 1 }, open), id, yes));
+}
+
+/** At most this many new apps may introduce themselves in an hour; a stranger could otherwise fill the database. */
+const NEW_APPS_AN_HOUR = 20;
+
+const providers = new Map();
+function provider(origin) {
+  let p = providers.get(origin);
+  if (!p) {
+    p = new OAuthProvider({
+      apiRoute: "/mcp", apiHandler: ai, defaultHandler: pages,
+      authorizeEndpoint: "/authorize", tokenEndpoint: "/oauth/token", clientRegistrationEndpoint: "/oauth/register",
+      scopesSupported: ["notes"], requiredScopes: ["notes"], clientIdMetadataDocumentEnabled: true,
+      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+      // A connection lasts for as long as it is used at least once in 90 days.
+      refreshTokenTTL: 90 * 86400, refreshTokenIdleTTL: 90 * 86400,
+      // Apps the owner never connected are removed every day instead.
+      clientRegistrationTTL: undefined,
+    });
+    if (providers.size > 4) providers.clear();
+    providers.set(origin, p);
+  }
+  return p;
+}
+
+async function tooManyNewApps(db) {
+  const { n } = await db.prepare("SELECT count(*) AS n FROM kv WHERE k >= 'client:' AND k < 'client;' AND v ->> '$.registrationDate' > ?").bind(now() - 3600).first();
+  return n >= NEW_APPS_AN_HOUR;
+}
+
+// The tables have to exist before the sign-in library looks for anything in them.
+let tables = false;
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (!tables) { await loadMeta(env.DB); tables = true; }
+    if (url.pathname === "/oauth/register" && request.method === "POST") {
+      if (await tooManyNewApps(env.DB)) return Response.json({ error: "temporarily_unavailable", error_description: "Too many new apps. Try again in an hour." }, { status: 429 });
+    }
+    return provider(url.origin).fetch(request, { ...env, OAUTH_KV: new SignInStore(env.DB) }, ctx);
+  },
+
+  /** Once an hour: read changed notes, see that the repository is still private, look for a new version. */
+  async scheduled(event, env) {
+    const c = await load(env);
+    if (!c.state.repo) return;
+    const s = c.session();
+    const jobs = [() => catchUp(s), () => sweep(c.db), () => learn(s)];
+    if (new Date(event.scheduledTime).getUTCHours() % 6 === 0) jobs.unshift(() => O.checkRepository(c.db, s.gh), () => lookForNewVersion(c));
+    for (const job of jobs) try { await job(); } catch (e) { console.warn("hourly work", String(e?.message ?? e)); }
+  },
+};
+
+async function lookForNewVersion(c) {
+  const res = await fetch(`https://raw.githubusercontent.com/${PROJECT}/main/service/package.json`);
+  const { version } = res.ok ? await res.json() : {};
+  if (/^\d+\.\d+\.\d+$/.test(version)) await setMeta(c.db, "latest", version).run();
+}
