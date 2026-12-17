@@ -1,0 +1,11 @@
+name: A question
+description: Something the guide does not answer
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: This page is **public**, so do not paste your notes, your 2mem address or anything private. Every question is read, but a reply is not promised.
+  - type: textarea
+    id: question
+    attributes: { label: What would you like to know?, description: Say what you were trying to do. }
+    validations: { required: true }

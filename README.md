@@ -1,38 +1,43 @@
 # 2mem
 
-2mem is a **second memory**: a governed knowledge base that you and your AI assistants both read
-before advising and write back to, with every change checked before it lands. It is not a task list
-or an inbox — it is where what you know and have decided actually lives, in plain markdown, in a
-GitHub repository you own.
+**Keep what you tell your AI, in files that are yours.**
 
-## What's in this repo
+Tell your AI something once, and it can find it again next month, in another chat, on your phone, or in a
+different AI. Your notes are plain text files in your own private GitHub repository, and the maker of 2mem never
+receives them.
 
-- **Nine record-type folders** (`concept/`, `procedure/`, `reference/`, `specification/`,
-  `decision/`, `profile/`, `analysis/`, `narrative/`, `record/`) plus `_originals/` for preserved
-  text. The folder a document lives in *is* its type — it tells a reader (human or AI) what they're
-  about to get before they open it.
-- **`_meta/conventions.md`** — the single source of truth: the schema, the closed vocabularies, and
-  the rules every other file here follows.
-- **`_meta/okf-lint.py`** — a validator (Python, no dependencies) that checks every document against
-  those conventions. It runs locally before each commit and again as a required check on every pull
-  request, so nothing malformed reaches the default branch.
-- **`_templates/`** — a starting shape for each record type.
-- **`index.md`** — the root landing page.
+- **It remembers across AIs.** Claude and Gemini first; others that accept a custom connector should work too.
+- **You can see and change everything.** Every note is a readable file, with its full history.
+- **It asks first.** Deleting, cutting a large part, or changing your settings always needs your yes.
+- **Confidential notes stay closed** until you open them for an hour.
+- **It is free.** It runs in your own free GitHub and Cloudflare accounts. You pay for nothing except the
+  AI you already use.
 
-## Getting started
+## Set it up
 
-**Start with [`setup/SETUP.md`](setup/SETUP.md).** It walks through the one-time steps to turn this
-template into your own working instance.
+It takes about 15 minutes, on a computer. Nothing to install and no code to write.
 
-**Day to day, read [`setup/quickstart.md`](setup/quickstart.md):** how to ask Claude to remember or
-look something up, what happens to a change, and how to undo one.
+**[Start here: the setup guide](guide/setup.md)**
 
-This repo is built to be used as a GitHub template ("Use this template" → your own **private**
-copy). This template repository itself is public; your copy holds personal notes, so keep it
-private. Nothing you write into your copy is visible here.
+## What you can say to your AI
 
-## Self-contained by design
+- "Remember that we chose the blue tiles, and why."
+- "What did we decide about the car?"
+- "Update the garden plan: the beds go on the south side."
+- "What do I have on insurance?" (confidential, so it asks for your yes)
 
-The template contains no link to any personal knowledge base: your instance's content lives only
-in your own repository. `tests/test_boundary.py` enforces this for everything outside the document
-folders.
+## More
+
+- [Your first day](guide/first-day.md): bring over what your AI already knows about you.
+- [Everyday use](guide/use.md): what 2mem does, confidential notes, editing by hand, updating, stopping.
+- [What your AI may do](guide/permissions.md), and how to change it in Claude, Gemini, ChatGPT and Grok.
+- [When something goes wrong](guide/help.md)
+- [Privacy and safety](SECURITY.md): who can see what, and how to report a problem.
+- [For developers](service/README.md)
+
+## Questions and ideas
+
+Open an [issue](https://github.com/brandonmead/2mem/issues). It is public, so leave out anything private.
+This is a free project kept up in spare time: everything is read, but a reply or a change is not promised.
+
+[MIT license](LICENSE).

@@ -1,0 +1,11 @@
+name: An idea
+description: Something 2mem could do, or do better
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: This page is **public**, so leave out anything private. Every idea is read, but a reply or a change is not promised.
+  - type: textarea
+    id: idea
+    attributes: { label: What would you like to be able to do?, description: Describe the situation rather than the solution. }
+    validations: { required: true }

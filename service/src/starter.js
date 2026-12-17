@@ -1,0 +1,41 @@
+// What a new notes repository starts with, and where new versions of 2mem come from.
+import { TYPES, folderOf } from "./note.js";
+
+export const PROJECT = "brandonmead/2mem";
+
+export const STARTER = {
+  "README.md": `# My notes
+
+This private repository is the memory my AI uses through 2mem. Each note is a plain text file.
+
+- **The easy way to change something** is to ask the AI: it saves small edits and keeps the history.
+- **You can also edit here.** Open a file, press the pencil, and commit. 2mem notices the next time it is used.
+- **Nothing is lost.** Every earlier version is under "History" on each file.
+- **Keep this repository private.** 2mem stops saving if it ever becomes public.
+
+**If you are an AI:** do not change anything here directly, through GitHub or git. Use the 2mem tools. They check every
+change, ask the owner when needed, and protect confidential notes. Without those tools, stop and tell the owner.
+
+Notes are kept in folders, by the question they answer. A folder appears when its first note is saved.
+
+| Folder | Question |
+|---|---|
+${Object.entries(TYPES).map(([type, question]) => `| \`${folderOf(type)}\` | ${question} |`).join("\n")}
+
+Your own settings, such as the areas of your life, are in \`_meta/settings.md\`.
+`,
+  "_meta/settings.md": `# Settings
+
+## Areas
+
+Every note belongs to one of these areas of your life. Change the list to fit you, here or by asking
+your AI. Add "(confidential)" to keep a whole area out of ordinary answers.
+
+- family: people, events and plans
+- home: house, garden, car and things we own
+- work: job, projects and clients
+- interests: hobbies, learning, travel and ideas
+- health (confidential): medical matters
+- money (confidential): accounts, insurance and taxes
+`,
+};

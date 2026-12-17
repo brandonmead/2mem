@@ -1,8 +1,0 @@
-{
-  "useMarkdownLinks": true,
-  "newLinkFormat": "relative",
-  "alwaysUpdateLinks": true,
-  "newFileLocation": "current",
-  "attachmentFolderPath": "./attachments",
-  "trashOption": "system"
-}
