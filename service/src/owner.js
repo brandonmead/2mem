@@ -86,7 +86,7 @@ export function connect(ctx) {
     url: ctx.origin, redirect_url: `${ctx.origin}/setup/app`, callback_urls: [`${ctx.origin}/signed-in`], setup_url: `${ctx.origin}/setup/repo`,
     setup_on_update: true, public: false, default_permissions: { contents: "write", metadata: "read" }, default_events: [],
     hook_attributes: { url: `${ctx.origin}/unused`, active: false },
-    description: "Lets my own 2mem read and save my notes.",
+    description: "Lets my own 2mem read and save my documents.",
   };
   return P.connectPage({ github: ctx.web, manifest, state }, { headers: { "Set-Cookie": trip({ kind: "app", state }) } });
 }
@@ -129,9 +129,9 @@ export async function afterChoose(ctx, { confirmed = false } = {}) {
   gh.state.installation = mine.id;
   const { total_count: total, repositories: repos } = await (await gh.call("/installation/repositories?per_page=10")).json();
   if (!total) return choose(ctx, "No repository was chosen yet.");
-  if (total > 1) return choose(ctx, `You gave access to ${total} repositories. 2mem should only reach your notes. Choose again, with "Only select repositories" and just one.`);
+  if (total > 1) return choose(ctx, `You gave access to ${total} repositories. 2mem should only reach your documents. Choose again, with "Only select repositories" and just one.`);
   const [r] = repos;
-  if (!r.private) return choose(ctx, `${r.full_name} is public, so anyone could read your notes. Choose a private repository, or make this one private on GitHub first.`);
+  if (!r.private) return choose(ctx, `${r.full_name} is public, so anyone could read your documents. Choose a private repository, or make this one private on GitHub first.`);
 
   const repo = { id: r.id, full: r.full_name, branch: r.default_branch || "main", installation: mine.id };
   gh.state = { app, repo };
@@ -142,7 +142,7 @@ export async function afterChoose(ctx, { confirmed = false } = {}) {
   if (!known && others.length && !confirmed && ctx.state.repo?.id !== repo.id) return P.confirmPage({ repo: repo.full, count: files.length, bare: !!ctx.meta.bare });
 
   const bare = !!ctx.meta.bare;
-  if (!head && !bare) head = await gh.firstFile("README.md", STARTER["README.md"], "Start my notes");
+  if (!head && !bare) head = await gh.firstFile("README.md", STARTER["README.md"], "Start my documents");
   const have = new Set(files.map((f) => f.path));
   const write = bare ? [] : Object.entries(STARTER).filter(([path]) => !have.has(path) && !(path === "README.md" && (files.length === 0 || files.some((f) => /^readme/i.test(f.path)))))
     .map(([path, text]) => ({ path, text }));

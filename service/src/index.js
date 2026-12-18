@@ -2,7 +2,7 @@
 import { AuthorizationError, CimdFetchError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import pkg from "../package.json" with { type: "json" };
 import { GitHub } from "./github.js";
-import { catchUp, setAsideNotes } from "./map.js";
+import { catchUp, setAsideNotes, strayAreas } from "./map.js";
 import { handleMcp } from "./mcp.js";
 import { learn } from "./meaning.js";
 import * as O from "./owner.js";
@@ -46,8 +46,7 @@ const ai = {
       const app = await env.DB.prepare("SELECT * FROM apps WHERE id = ?").bind(String(ctx.props?.app ?? "")).first();
       if (!app) return null;
       const confidential = app.confidential === 1;
-      const s = c.session({ id: app.id, name: app.name, confidential }, confidential && app.open_until > now());
-      return Object.assign(s, { later: (work) => ctx.waitUntil(work.catch((e) => console.warn("after a save", String(e?.message ?? e)))) });
+      return c.session({ id: app.id, name: app.name, confidential }, confidential && app.open_until > now());
     });
   },
 };
@@ -116,7 +115,7 @@ async function home(c) {
   ])).map((r) => r.results);
   const s = c.session();
   return P.homePage({
-    aside: await setAsideNotes(c.db),
+    aside: await setAsideNotes(c.db), stray: await strayAreas({ ...s, open: true }, true),
     step: stepOf(c, apps.length), first: read(c.meta.first), asks, origin: c.origin, github: c.web, repo: c.state.repo, isPublic: s.isPublic, version: pkg.version, newer: s.newer, project: PROJECT, zone: c.meta.zone,
     apps: apps.map((a) => ({ ...a, open: a.confidential && a.open_until > now() })),
   });
@@ -130,7 +129,8 @@ async function progress(c) {
   try {
     const { left } = await catchUp(s);
     const { v } = (await c.db.prepare("SELECT v FROM meta WHERE k = 'progress'").first()) ?? { v: '{"done":0,"total":0}' };
-    return Response.json({ ...JSON.parse(v), left, learning: left ? null : await learn(s), step });
+    // Learning their meaning takes the most computing time, so the page leaves that to the work in the background.
+    return Response.json({ ...JSON.parse(v), left, learning: Number(s.meta.learning) || 0, step });
   } catch (e) {
     if (!e.status) throw e;
     return Response.json({ error: e.message, step });
@@ -255,22 +255,52 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!tables) { await loadMeta(env.DB); tables = true; }
+    // People paste the page's own address into their AI, because it is the one they know. Send the AI on to /mcp,
+    // with the same request. The owner's own forms are not JSON, so they never get here.
+    if (url.pathname === "/" && fromAnAi(request)) return new Response(null, { status: 307, headers: { Location: `${url.origin}/mcp` } });
     if (url.pathname === "/oauth/register" && request.method === "POST") {
       if (await tooManyNewApps(env.DB)) return Response.json({ error: "temporarily_unavailable", error_description: "Too many new apps. Try again in an hour." }, { status: 429 });
     }
     return provider(url.origin).fetch(request, { ...env, OAUTH_KV: new SignInStore(env.DB) }, ctx);
   },
 
-  /** Once an hour: read changed notes, see that the repository is still private, look for a new version. */
+  /**
+   * Once an hour: read changed notes, see that the repository is still private, look for a new version. In the other
+   * minutes, only while 2mem is still reading notes or learning their meaning, so a large copy is done in minutes, not
+   * days. Those minutes look only at what 2mem wrote down last time, and do nothing when it is all done.
+   */
   async scheduled(event, env) {
     const c = await load(env);
     if (!c.state.repo) return;
+    const at = new Date(event.scheduledTime), hourly = at.getUTCMinutes() === 17;
+    const rest = read(c.meta.rest);
+    if (!hourly && (!behind(c.meta) || rest?.until > now())) return;
+    // Cloudflare stops work that takes too much computing time without a word, and when that keeps happening it stops
+    // everything else too. So the next run is put off first, longer each time, and taken back when this one ends well.
+    const n = Math.min((rest?.n ?? 0) + 1, 6);
+    await setMeta(c.db, "rest", { n, until: now() + 60 * 2 ** n }).run();
     const s = c.session();
-    const jobs = [() => catchUp(s), () => sweep(c.db), () => learn(s)];
-    if (new Date(event.scheduledTime).getUTCHours() % 6 === 0) jobs.unshift(() => O.checkRepository(c.db, s.gh), () => lookForNewVersion(c));
-    for (const job of jobs) try { await job(); } catch (e) { console.warn("hourly work", String(e?.message ?? e)); }
+    // Not both in one run, to stay within the computing time of one.
+    let left = 0;
+    const jobs = [async () => { ({ left } = await catchUp(s)); }, () => left || learn(s)];
+    if (hourly) jobs.push(() => sweep(c.db));
+    if (hourly && at.getUTCHours() % 6 === 0) jobs.unshift(() => O.checkRepository(c.db, s.gh), () => lookForNewVersion(c));
+    for (const job of jobs) try { await job(); } catch (e) { console.warn("scheduled work", String(e?.message ?? e)); }
+    await setMeta(c.db, "rest", null).run();
   },
 };
+
+/** An MCP request: JSON sent by POST, or a stream asked for. */
+function fromAnAi(request) {
+  const type = request.headers.get("content-type") ?? "", accept = request.headers.get("accept") ?? "";
+  return (request.method === "POST" && type.includes("application/json")) || (request.method === "GET" && accept.includes("text/event-stream") && !accept.includes("text/html"));
+}
+
+/** Still reading notes from GitHub, or still learning their meaning. */
+function behind(meta) {
+  const { done = 0, total = 0 } = JSON.parse(meta.progress ?? "{}");
+  return done < total || Number(meta.learning) > 0;
+}
 
 async function lookForNewVersion(c) {
   const res = await fetch(`https://raw.githubusercontent.com/${PROJECT}/main/service/package.json`);

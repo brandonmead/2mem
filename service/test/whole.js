@@ -102,6 +102,11 @@ test("1. before setup: only the first step is there, and it cannot be skipped", 
   assert.equal((await stranger.go("/setup/app?code=x&state=y")).status, 400);
   assert.equal((await stranger.go("/authorize")).to, "/");
   assert.equal((await claude.post({ jsonrpc: "2.0", id: 1, method: "tools/list" })).status, 401);
+  // An AI given the page's own address is sent on to /mcp; a form from elsewhere is still refused.
+  const atRoot = await fetch(`${origin}/`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: "{}" });
+  assert.equal(atRoot.status, 307); assert.equal(atRoot.headers.get("location"), `${origin}/mcp`);
+  assert.equal((await fetch(`${origin}/`, { method: "POST", redirect: "follow", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).status, 401);
+  assert.equal((await fetch(`${origin}/`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "a=1" })).status, 403);
   owner.state = /state=([\w-]+)/.exec(page.text)[1];
 });
 
@@ -127,7 +132,7 @@ test("2. setup: connection, refusals, then a private repository", async () => {
   assert.match(home.text, /Step 3 of 4/);
   assert.match(home.text, /connectorUrl=http%3A%2F%2F127/);
   const p = JSON.parse((await owner.go("/progress", { form: {} })).text);
-  assert.deepEqual(p, { done: 0, total: 0, left: 0, learning: null, step: "ai" });
+  assert.deepEqual(p, { done: 0, total: 0, left: 0, learning: 0, step: "ai" });
 });
 
 test("3. signing in: only the owner, only from here, only back to here", async () => {
@@ -174,8 +179,10 @@ test("4. an AI connects only after the owner's yes", async () => {
 test("5. both generations of the protocol work", async () => {
   const old = await claude.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } });
   assert.equal(old.protocolVersion, "2025-06-18");
-  assert.ok(old.instructions.slice(0, 512).includes("find_notes"));
-  assert.deepEqual((await claude.rpc("tools/list")).tools.map((t) => t.name), ["find_notes", "read_note", "create_note", "update_note", "delete_note"]);
+  assert.ok(old.instructions.slice(0, 512).includes("find_docs"));
+  assert.match(old.instructions.slice(0, 512), /incognito, temporary or private chat, do not use 2mem/);
+  assert.ok(old.instructions.length < 2048, "some AIs cut longer instructions off");
+  assert.deepEqual((await claude.rpc("tools/list")).tools.map((t) => t.name), ["find_docs", "read_doc", "create_doc", "update_doc", "delete_doc"]);
   assert.equal((await claude.post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
 
   const V = "2026-07-28", _meta = { "io.modelcontextprotocol/protocolVersion": V };
@@ -183,38 +190,38 @@ test("5. both generations of the protocol work", async () => {
   const found = await (await modern("server/discover", {})).json();
   assert.equal(found.result.resultType, "complete");
   assert.ok(found.result.supportedVersions.includes(V));
-  assert.equal((await modern("tools/call", { name: "find_notes", arguments: {} }, { "Mcp-Name": "find_notes" })).status, 200);
-  const bad = await modern("tools/call", { name: "delete_note", arguments: {} }, { "Mcp-Name": "find_notes" });
+  assert.equal((await modern("tools/call", { name: "find_docs", arguments: {} }, { "Mcp-Name": "find_docs" })).status, 200);
+  const bad = await modern("tools/call", { name: "delete_doc", arguments: {} }, { "Mcp-Name": "find_docs" });
   assert.deepEqual([bad.status, (await bad.json()).error.code], [400, -32020]);
   assert.equal((await modern("nothing/here", {})).status, 404);
   assert.equal((await claude.post({ jsonrpc: "2.0", id: 1, method: "ping" }, { Origin: "http://evil.example.com" })).status, 403);
 });
 
-test("6. saving, finding, reading and changing notes", async () => {
-  const made = await claude.use("create_note", { reason: "first notes", notes: [
+test("6. saving, finding, reading and changing documents", async () => {
+  const made = await claude.use("create_doc", { reason: "first documents", docs: [
     { type: "decision", title: "Summer trip", description: "We chose the coast over the mountains.", area: "family", body: "## Decision\n\nTwo weeks at the coast in July. [Sam, decided]" },
     { type: "record", title: "Dentist", description: "Check-up, nothing to do.", area: "health", body: "Next visit in spring." }] });
-  assert.match(made.text, /^Saved 2 new notes/, made.text);
+  assert.match(made.text, /^Saved 2 new documents/, made.text);
   assert.equal(JSON.parse((await owner.go("/progress", { form: { zone: "Pacific/Auckland" } })).text).step, "won");
   assert.equal((await owner.go("/progress", { form: { zone: "<b>nowhere" } })).status, 200); // ignored
   assert.match((await owner.go("/")).text, /Congratulations[\s\S]*\/blob\/main\/decision\/summer-trip\.md"[^>]*>Summer trip<[\s\S]*What Claude may do now[\s\S]*2mem\.org\/permissions[\s\S]*settings\/security[\s\S]*profile\/authentication/);
-  assert.match((await claude.use("find_notes", {})).text, /^1 note\. For the person it is now 20\d\d-\d\d-\d\d \d\d:\d\d \(Pacific\/Auckland\)\./);
+  assert.match((await claude.use("find_docs", {})).text, /^1 document\. For the person it is now 20\d\d-\d\d-\d\d \d\d:\d\d \(Pacific\/Auckland\)\./);
   assert.equal((await stranger.go("/done", { form: {} })).status, 401);
   assert.equal((await owner.go("/done", { form: {} })).to, "/");
   const home = (await owner.go("/")).text;
   assert.match(home, /Connected AIs/);
   assert.ok(!home.includes("Congratulations"));
   assert.ok(hub.text("decision/summer-trip.md").includes("[Sam, decided]"));
-  assert.match((await claude.use("find_notes", { query: "where are we going in july" })).text, /Summer trip/);
-  assert.match((await claude.use("update_note", { changes: [{ note: "Summer trip", edits: [{ op: "replace", find: "Two weeks", with: "Three weeks" }] }] })).text, /^Saved/);
-  assert.match((await claude.use("read_note", { note: "Summer trip" })).text, /Three weeks/);
-  assert.match((await claude.use("read_note", { note: "Summer trip", show: "history" })).text, /AI: Claude/);
+  assert.match((await claude.use("find_docs", { query: "where are we going in july" })).text, /Summer trip/);
+  assert.match((await claude.use("update_doc", { changes: [{ doc: "Summer trip", edits: [{ op: "replace", find: "Two weeks", with: "Three weeks" }] }] })).text, /^Saved/);
+  assert.match((await claude.use("read_doc", { doc: "Summer trip" })).text, /Three weeks/);
+  assert.match((await claude.use("read_doc", { doc: "Summer trip", show: "history" })).text, /AI: Claude/);
   hub.push({ "decision/summer-trip.md": hub.text("decision/summer-trip.md").replace("July", "August") });
-  assert.match((await claude.use("find_notes", { query: "august" })).text, /Summer trip/);
+  assert.match((await claude.use("find_docs", { query: "august" })).text, /Summer trip/);
 });
 
 test("7. the owner's yes: deleting, and only by the owner", async () => {
-  const ask = await claude.use("delete_note", { note: "Summer trip" });
+  const ask = await claude.use("delete_doc", { doc: "Summer trip" });
   const path = new URL(/(http\S+\/approve\/\S+)/.exec(ask.text)[1]).pathname;
   assert.match((await stranger.go(path)).to, /^\/sign-in/);
   assert.equal((await stranger.go(path, { form: { answer: "yes" } })).status, 401);
@@ -227,35 +234,35 @@ test("7. the owner's yes: deleting, and only by the owner", async () => {
 });
 
 test("8. confidential notes: off until switched on for that AI, then one yes for an hour", async () => {
-  assert.match((await claude.use("read_note", { note: "Dentist" })).text, /has not allowed this AI/);
+  assert.match((await claude.use("read_doc", { doc: "Dentist" })).text, /has not allowed this AI/);
   const home = await owner.go("/"), id = field(home.text, "id");
   await owner.go("/apps", { form: { id, do: "confidential-on" } });
-  const ask = await claude.use("read_note", { note: "Dentist", include_confidential: true });
+  const ask = await claude.use("read_doc", { doc: "Dentist", include_confidential: true });
   await owner.go(new URL(/(http\S+\/approve\/\S+)/.exec(ask.text)[1]).pathname, { form: { answer: "yes" } });
-  assert.match((await claude.use("read_note", { note: "Dentist", include_confidential: true })).text, /Next visit in spring/);
+  assert.match((await claude.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /Next visit in spring/);
 
   // Open for one AI is not open for another, and the other one is not even told that a search matches.
   const gemini = new Ai("Gemini", "https://gemini.example.com/cb");
   await gemini.register(); await gemini.connect(owner);
   const other = field((await owner.go("/")).text.split("gemini.example.com")[1], "id");
-  assert.match((await gemini.use("read_note", { note: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
-  assert.ok(!(await gemini.use("find_notes", { query: "dentist" })).text.includes("Confidential notes also match"));
+  assert.match((await gemini.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
+  assert.ok(!(await gemini.use("find_docs", { query: "dentist" })).text.includes("Confidential documents also match"));
   await owner.go("/apps", { form: { id, do: "close" } });
-  assert.ok(!(await claude.use("read_note", { note: "Dentist" })).text.includes("spring"));
+  assert.ok(!(await claude.use("read_doc", { doc: "Dentist" })).text.includes("spring"));
 
   // The owner can let any AI ask. Then the same rules hold: a yes each time, for an hour, until it is switched off.
   await owner.go("/apps", { form: { id: other, do: "confidential-on" } });
-  const asked = await gemini.use("read_note", { note: "Dentist", include_confidential: true });
+  const asked = await gemini.use("read_doc", { doc: "Dentist", include_confidential: true });
   assert.ok(!asked.text.includes("spring"));
   const page = new URL(/(http\S+\/approve\/\S+)/.exec(asked.text)[1]).pathname;
   assert.match((await owner.go(page)).text, /Gemini would be able to[\s\S]*privacy rules of that AI/);
   await owner.go(page, { form: { answer: "yes" } });
-  assert.match((await gemini.use("read_note", { note: "Dentist", include_confidential: true })).text, /Next visit in spring/);
-  assert.ok(!(await claude.use("read_note", { note: "Dentist", include_confidential: true })).text.includes("spring"));
+  assert.match((await gemini.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /Next visit in spring/);
+  assert.ok(!(await claude.use("read_doc", { doc: "Dentist", include_confidential: true })).text.includes("spring"));
   await owner.go("/apps", { form: { id: other, do: "confidential-off" } });
-  assert.match((await gemini.use("read_note", { note: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
+  assert.match((await gemini.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
   await owner.go("/apps", { form: { id: other, do: "disconnect" } });
-  const cut = await gemini.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_notes", arguments: {} } });
+  const cut = await gemini.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_docs", arguments: {} } });
   assert.ok(cut.status === 401 || (await cut.json()).result.isError);
   assert.notEqual(await gemini.token({ grant_type: "refresh_token", refresh_token: gemini.refresh }), 200);
 });
@@ -266,31 +273,31 @@ test("8a. two accounts of one AI are kept apart", async () => {
   work.client = again.client = claude.client;
   const { page } = await work.connect(owner, "another", { label: " Claude  at work " });
   assert.match(page.text, /Claude is connected already[\s\S]*Yes, the same: Claude<[\s\S]*value="Claude 2"[\s\S]*It is another account/);
-  const rows = async () => [...(await owner.go("/")).text.matchAll(/<strong>(Claude[^<]*)<\/strong> <span[\s\S]*?Confidential notes: <strong>([^<]*)<[\s\S]*?name="id" value="(\w+)"/g)].map(([, name, notes, id]) => ({ name, notes, id }));
+  const rows = async () => [...(await owner.go("/")).text.matchAll(/<strong>(Claude[^<]*)<\/strong> <span[\s\S]*?Confidential documents: <strong>([^<]*)<[\s\S]*?name="id" value="(\w+)"/g)].map(([, name, notes, id]) => ({ name, notes, id }));
   let [first, second, ...none] = await rows();
   assert.deepEqual([first.name, second.name, none.length], ["Claude", "Claude at work", 0]);
   assert.match(first.notes, /may ask/); assert.equal(second.notes, "closed");
-  assert.match((await work.use("read_note", { note: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
+  assert.match((await work.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
 
   // Opening them for one account does not open them for the other.
-  const ask = await claude.use("read_note", { note: "Dentist", include_confidential: true });
+  const ask = await claude.use("read_doc", { doc: "Dentist", include_confidential: true });
   await owner.go(new URL(/(http\S+\/approve\/\S+)/.exec(ask.text)[1]).pathname, { form: { answer: "yes" } });
   await owner.go("/apps", { form: { id: second.id, do: "confidential-on" } });
-  assert.match((await claude.use("read_note", { note: "Dentist", include_confidential: true })).text, /spring/);
-  assert.match((await work.use("read_note", { note: "Dentist", include_confidential: true })).text, /\/approve\//);
+  assert.match((await claude.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /spring/);
+  assert.match((await work.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /\/approve\//);
 
   // The same account once more, on another computer, stays one entry. An entry of someone else's app cannot be named.
   await again.connect(owner, `same:${second.id}`);
   assert.equal((await rows()).length, 2);
-  assert.match((await again.use("find_notes", {})).text, /notes?\./);
+  assert.match((await again.use("find_docs", {})).text, /documents?\./);
 
   await owner.go("/apps", { form: { id: second.id, do: "disconnect" } });
   for (const gone of [work, again]) {
-    const r = await gone.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_notes", arguments: {} } });
+    const r = await gone.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_docs", arguments: {} } });
     assert.ok(r.status === 401 || (await r.json()).result.isError);
     assert.notEqual(await gone.token({ grant_type: "refresh_token", refresh_token: gone.refresh }), 200);
   }
-  assert.match((await claude.use("find_notes", {})).text, /notes?\./);
+  assert.match((await claude.use("find_docs", {})).text, /documents?\./);
   assert.equal(await claude.token({ grant_type: "refresh_token", refresh_token: claude.refresh }), 200);
   await owner.go("/apps", { form: { id: first.id, do: "close" } });
 });
@@ -313,10 +320,10 @@ test("8b. ChatGPT and Grok can sign in, save and ask for a yes", async () => {
     assert.equal(to.searchParams.get("iss"), server.issuer);
     assert.equal(await ai.token({ grant_type: "refresh_token", refresh_token: ai.refresh }), 200);
     assert.equal((await ai.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name, version: "1" } })).protocolVersion, "2025-11-25");
-    const made = await ai.use("create_note", { notes: [{ type: "concept", title: `From ${name}`, description: "A try.", area: "home", body: "Hello." }] });
+    const made = await ai.use("create_doc", { docs: [{ type: "concept", title: `From ${name}`, description: "A try.", area: "home", body: "Hello." }] });
     assert.match(made.text, /^Saved/, made.text);
     assert.match(hub.now.message, new RegExp(`AI: ${name}$`));
-    const ask = await ai.use("delete_note", { note: `From ${name}` });
+    const ask = await ai.use("delete_doc", { doc: `From ${name}` });
     assert.match(ask.text, /Give them this link/);
     assert.match((await owner.go(new URL(/(http\S+\/approve\/\S+)/.exec(ask.text)[1]).pathname, { form: { answer: "yes" } })).text, /Deleted/);
   }
@@ -329,15 +336,29 @@ test("9. a larger collection arrives, the map is remade, and a public repository
   assert.ok(left.length >= 3 && r.total === 71, JSON.stringify(left));
   await owner.go("/rebuild", { form: {} });
   do { r = JSON.parse((await owner.go("/progress", { form: {} })).text); } while (r.left);
+  assert.match((await claude.use("find_docs", { query: "pebbles", limit: 3 })).text, /Number/);
+
+  // With no page open, the work in the background reads everything too, a step a minute.
+  await owner.go("/rebuild", { form: {} });
+  await owner.go("/progress", { form: {} });
+  const minute = () => fetch(`${origin}/cdn-cgi/local/scheduled?cron=${encodeURIComponent("* * * * *")}&time=${Date.UTC(2026, 11, 18, 9, 30)}`);
+  for (let i = 0; i < 3; i++) assert.equal((await minute()).status, 200);
+  const after = JSON.parse((await owner.go("/progress", { form: {} })).text);
+  assert.deepEqual([after.left, after.done], [0, 71]);
+  // An AI that still has the old names of the tools can go on.
   assert.match((await claude.use("find_notes", { query: "pebbles", limit: 3 })).text, /Number/);
+  assert.match((await claude.use("read_note", { note: "Number 3" })).text, /Pebbles/);
+  assert.match((await claude.use("update_note", { changes: [{ note: "Number 3", edits: [{ op: "append", text: "Old name." }] }] })).text, /^Saved/);
+  assert.match((await claude.use("create_note", { notes: [{ type: "concept", title: "Old name", description: "x", area: "home", body: "x" }] })).text, /^Saved/);
+  assert.match((await claude.use("delete_note", { note: "Old name" })).text, /Give them this link/);
 
   hub.isPrivate = false;
   await owner.go("/check", { form: {} });
-  const no = await claude.use("create_note", { notes: [{ type: "concept", title: "X", description: "x", area: "home", body: "x" }] });
+  const no = await claude.use("create_doc", { docs: [{ type: "concept", title: "X", description: "x", area: "home", body: "x" }] });
   assert.match(no.text, /has become public/);
   hub.isPrivate = true;
   await owner.go("/check", { form: {} });
-  assert.match((await claude.use("create_note", { notes: [{ type: "concept", title: "X", description: "x", area: "home", body: "x" }] })).text, /^Saved/);
+  assert.match((await claude.use("create_doc", { docs: [{ type: "concept", title: "X", description: "x", area: "home", body: "x" }] })).text, /^Saved/);
 });
 
 test("10. starting without the two files: nothing is added, and health stays confidential", async () => {
@@ -350,19 +371,19 @@ test("10. starting without the two files: nothing is added, and health stays con
   assert.equal(hub.commits.length, 0);
   assert.equal(JSON.parse((await owner.go("/progress", { form: {} })).text).total, 0);
 
-  assert.match((await claude.use("find_notes", {})).text, /no list of areas[\s\S]*stay confidential: health, money/);
-  const made = await claude.use("create_note", { reason: "start", notes: [
+  assert.match((await claude.use("find_docs", {})).text, /no list of areas[\s\S]*stay confidential: health, money/);
+  const made = await claude.use("create_doc", { reason: "start", docs: [
     { type: "record", title: "First day", description: "Set up 2mem.", area: "home", body: "It works." },
     { type: "record", title: "Dentist", description: "Check-up.", area: "health", body: "Next visit in spring." }] });
-  assert.match(made.text, /^Saved 2 new notes[\s\S]*Dentist \S+ \[confidential\]/, made.text);
+  assert.match(made.text, /^Saved 2 new documents[\s\S]*\[Dentist\]\S+ \[confidential\]/, made.text);
   assert.deepEqual([...hub.now.files.keys()].sort(), ["record/dentist.md", "record/first-day.md"]);
-  assert.match((await claude.use("find_notes", { query: "set up" })).text, /First day/);
+  assert.match((await claude.use("find_docs", { query: "set up" })).text, /First day/);
   const other = new Ai("Other", "https://other.example.com/cb");
   await other.register(); await other.connect(owner);
-  assert.ok(!(await other.use("find_notes", { query: "visit in spring" })).text.includes("Next visit"));
+  assert.ok(!(await other.use("find_docs", { query: "visit in spring" })).text.includes("Next visit"));
   await owner.go("/rebuild", { form: {} });
   await owner.go("/progress", { form: {} });
-  assert.ok(!(await other.use("find_notes", { query: "visit in spring" })).text.includes("Next visit"));
+  assert.ok(!(await other.use("find_docs", { query: "visit in spring" })).text.includes("Next visit"));
 
   await owner.go("/setup/files", { form: { files: "add" } });
   await owner.go("/setup/repo?installation_id=5");

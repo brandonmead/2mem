@@ -80,7 +80,7 @@ export const forget = (db, path) => ["documents WHERE path", "tags WHERE path", 
 const firstWord = (s) => N.fold(s).match(/[\p{L}\p{N}]+/u)?.[0] ?? "";
 
 /** What is said about a note that 2mem could not take in. It stays in GitHub, untouched. */
-export const ASIDE = "2mem could not read this note, probably because it is too long, so it was set aside. Split it into smaller notes on GitHub";
+export const ASIDE = "2mem could not read this document, probably because it is too long, so it was set aside. Split it into smaller documents on GitHub";
 
 /** Statements that set one note aside, so that it cannot hold up all the others. A note seen for the first time stays closed. */
 const setAside = (db, { path, sha, size }) => [
@@ -96,6 +96,13 @@ export const setAsideNotes = async (db) => (await db.prepare("SELECT path FROM d
 const ATTEMPTS = 3, APART = 10_000;
 
 const OUTSIDE = 30; // changes remembered by name
+
+/** Write down that some notes still need their meaning, so that the next run in the background works on them. */
+export function toLearn(s, n) {
+  if (!s.ai || !n) return [];
+  s.meta.learning = String((Number(s.meta.learning) || 0) + n);
+  return [setMeta(s.db, "learning", s.meta.learning)];
+}
 
 /** Remember what was changed on GitHub without 2mem, until the owner has been told. */
 function remember(before, items) {
@@ -168,7 +175,7 @@ export async function catchUp(s, { files = STEP_FILES, bytes = STEP_BYTES } = {}
       const updated = meta.head && have.has(file.path) ? now() : N.momentOf(note.fields.changed) ?? (meta.head ? now() : null);
       work.push(...record(db, note, file.sha, { updated }));
     } catch (e) {
-      console.error("note set aside", String(e?.message ?? e));
+      console.error("document set aside", String(e?.message ?? e));
       work.push(...setAside(db, step.find((t) => t.path === file.path)));
     }
   }
@@ -176,7 +183,7 @@ export async function catchUp(s, { files = STEP_FILES, bytes = STEP_BYTES } = {}
   const to = left ? meta.head ?? "" : head;
   if (to || meta.head) work.unshift(moveHead(db, meta.head ?? "", to));
   work.push(setMeta(db, "progress", { done: notes.length - left, total: notes.length }));
-  if (step.length) work.push(setMeta(db, "trying", null));
+  if (step.length) work.push(setMeta(db, "trying", null), ...toLearn(s, step.length));
   if (outside) work.push(setMeta(db, "outside", outside));
   try { await db.batch(work); } catch (e) {
     if (!isMoved(e)) throw e;
@@ -288,6 +295,20 @@ export function wrongWith(s, d) {
   const out = JSON.parse(d.problems), own = N.listed(s.areas);
   if (d.area && own.length && !own.some((a) => a.name === d.area)) out.push(`area "${d.area}" is not one of the owner's areas`);
   return out;
+}
+
+/** How many notes have an area that is no longer one of the owner's areas. `all` counts confidential ones too. */
+export async function strayAreas(s, all = false) {
+  const own = N.listed(s.areas);
+  if (!own.length) return 0;
+  return (await s.db.prepare(`SELECT count(*) AS n FROM documents d WHERE d.area <> '' AND d.area NOT IN (SELECT value FROM json_each(?))${all ? "" : ` AND ${visible(s)}`}`)
+    .bind(JSON.stringify(own.map((a) => a.name))).first()).n;
+}
+
+/** How many notes link, in their text rather than their header, to a file that is not a note. Not a problem, but worth a look. */
+export async function lostTextLinks(s) {
+  return (await s.db.prepare(`SELECT count(DISTINCT l.src) AS n FROM links l JOIN documents d ON d.path = l.src
+    WHERE l.stated = 0 AND ${visible(s)} AND NOT EXISTS (SELECT 1 FROM documents t WHERE t.path = l.dst)`).first()).n;
 }
 
 /** Does a confidential note match too? Answers only yes or no, never which. */

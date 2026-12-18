@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => ({
       GITHUB_API: mode === "test" && bindings.text("http://127.0.0.1:8799"),
       GITHUB_WEB: mode === "test" && bindings.text("http://127.0.0.1:8799"),
     },
-    triggers: [triggers.scheduled({ schedule: "17 * * * *" })],
+    triggers: [triggers.scheduled({ schedule: "* * * * *" })],
     previewUrls: false,
     observability: { enabled: true, redactQueryString: true },
   },

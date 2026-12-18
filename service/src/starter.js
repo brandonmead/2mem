@@ -4,9 +4,9 @@ import { TYPES, folderOf } from "./note.js";
 export const PROJECT = "brandonmead/2mem";
 
 export const STARTER = {
-  "README.md": `# My notes
+  "README.md": `# My documents
 
-This private repository is the memory my AI uses through 2mem. Each note is a plain text file.
+This private repository is the memory my AI uses through 2mem. Each document is a plain text file.
 
 - **The easy way to change something** is to ask the AI: it saves small edits and keeps the history.
 - **You can also edit here.** Open a file, press the pencil, and commit. 2mem notices the next time it is used.
@@ -14,9 +14,9 @@ This private repository is the memory my AI uses through 2mem. Each note is a pl
 - **Keep this repository private.** 2mem stops saving if it ever becomes public.
 
 **If you are an AI:** do not change anything here directly, through GitHub or git. Use the 2mem tools. They check every
-change, ask the owner when needed, and protect confidential notes. Without those tools, stop and tell the owner.
+change, ask the owner when needed, and protect confidential documents. Without those tools, stop and tell the owner.
 
-Notes are kept in folders, by the question they answer. A folder appears when its first note is saved.
+Documents are kept in folders, by the question they answer. A folder appears when its first document is saved.
 
 | Folder | Question |
 |---|---|
@@ -28,7 +28,7 @@ Your own settings, such as the areas of your life, are in \`_meta/settings.md\`.
 
 ## Areas
 
-Every note belongs to one of these areas of your life. Change the list to fit you, here or by asking
+Every document belongs to one of these areas of your life. Change the list to fit you, here or by asking
 your AI. Add "(confidential)" to keep a whole area out of ordinary answers.
 
 - family: people, events and plans

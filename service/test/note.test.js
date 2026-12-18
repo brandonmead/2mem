@@ -104,7 +104,7 @@ test("sending the same edit again is safe and says so", async () => {
   assert.equal(first.already, false);
 });
 
-test("append goes to the end of the note or of a section with its smaller headings", async () => {
+test("append goes to the end of the document or of a section with its smaller headings", async () => {
   assert.ok((await edit([{ op: "append", text: "Last words." }])).text.endsWith("Twice a week.\n\nLast words.\n"));
   const { text } = await edit([{ op: "append", text: "More soil.", section: "## beds" }]);
   assert.match(text, /Loam\.\n\nMore soil\.\n\n## Water/);
@@ -132,7 +132,7 @@ test("fields, tags and links change without touching the body", async () => {
   assert.equal(n.body, N.split(NOTE).body);
   assert.ok(n.header.includes("# a comment the owner wrote"));
   await refused(edit([{ op: "set", field: "id", value: "x" }]), /cannot be changed/);
-  await refused(edit([{ op: "set", field: "type", value: "record" }]), /Create a new note/);
+  await refused(edit([{ op: "set", field: "type", value: "record" }]), /Create a new document/);
 });
 
 test("a rewrite from an old copy is refused", async () => {
@@ -155,7 +155,7 @@ test("large cuts are recognised, small ones are not", () => {
   assert.equal(N.isLargeCut(big, big.slice(0, -300)), false);
 });
 
-test("a good note has no problems, and each rule names its own", () => {
+test("a good document has no problems, and each rule names its own", () => {
   const good = N.parse("concept/garden-plan.md", NOTE);
   assert.deepEqual(N.problems(good, AREAS), []);
   const codes = (path, text) => N.problems(N.parse(path, text), AREAS).map((p) => p.code);
@@ -192,7 +192,7 @@ test("file names, settings and tags", () => {
   assert.equal(N.similarTag("garden", have), null);
 });
 
-test("a composed note passes the rules", () => {
+test("a composed document passes the rules", () => {
   const text = N.compose({ type: "concept", title: "Yes", description: "A note: with a colon.", id: N.newId(), status: "draft", area: "home", tags: ["a"], body: "Hello" });
   const n = N.parse("concept/yes.md", text);
   assert.deepEqual(N.problems(n, AREAS), []);

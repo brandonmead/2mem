@@ -68,7 +68,7 @@ export class GitHub {
     const limited = res.status === 429 || (res.status === 403 && (res.headers.get("retry-after") || res.headers.get("x-ratelimit-remaining") === "0"));
     if (limited) throw new GitHubError("GitHub asks us to slow down. Try again in a few minutes.", 429);
     if (res.status === 401 || res.status === 403 || res.status === 404) {
-      throw new GitHubError("GitHub no longer lets this service reach the notes. The owner can reconnect it on the service page.", res.status);
+      throw new GitHubError("GitHub no longer lets this service reach the documents. The owner can reconnect it on the service page.", res.status);
     }
     throw new GitHubError(`GitHub is not answering properly (${res.status}). Try again shortly.`, res.status);
   }
@@ -106,7 +106,7 @@ export class GitHub {
   async tree(head) {
     const res = await this.call(`${this.base}/git/trees/${head}?recursive=1`);
     const got = await res.json();
-    if (got.truncated) throw new GitHubError("The notes repository has too many files to read in one go.", 413);
+    if (got.truncated) throw new GitHubError("The documents repository has too many files to read in one go.", 413);
     return got.tree.filter((t) => t.type === "blob").map((t) => ({ path: t.path, sha: t.sha, size: t.size }));
   }
 
@@ -130,7 +130,7 @@ export class GitHub {
     const asks = paths.map((p, i) => { vars[`p${i}`] = `${version}:${p}`; return `f${i}: object(expression: $p${i}) { ... on Blob { oid text isTruncated isBinary } }`; });
     const query = `query($owner: String!, $name: String!, ${paths.map((_, i) => `$p${i}: String!`).join(", ")}) { repository(owner: $owner, name: $name) { ${asks.join(" ")} } }`;
     const { repository } = await this.graphql(query, vars);
-    if (!repository) throw new GitHubError("GitHub no longer lets this service reach the notes. The owner can reconnect it on the service page.", 404);
+    if (!repository) throw new GitHubError("GitHub no longer lets this service reach the documents. The owner can reconnect it on the service page.", 404);
     return Promise.all(paths.map(async (path, i) => {
       const f = repository[`f${i}`];
       if (!f?.oid) return null;

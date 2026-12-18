@@ -8,6 +8,9 @@ const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const MAX_BODY = 1_000_000;
 const SERVER = { name: "2mem", title: "2mem", version: pkg.version };
 const V = "io.modelcontextprotocol/protocolVersion", CAN = "io.modelcontextprotocol/clientCapabilities";
+// What the tools were called before 1.1.1. An AI keeps its list for a while, and people have the old names in their
+// saved instructions and scheduled tasks, so the old names keep working. They are not in the list.
+const RENAMED = { __proto__: null, find_notes: "find_docs", read_note: "read_doc", create_note: "create_doc", create_notes: "create_doc", update_note: "update_doc", update_notes: "update_doc", delete_note: "delete_doc" };
 
 class RpcError extends Error {
   constructor(code, message, { status = 200, data } = {}) { super(message); Object.assign(this, { code, status, data }); }
@@ -80,7 +83,7 @@ async function answer(method, params, modern, open, times) {
     case "ping": return {};
     case "tools/list": return { tools: TOOLS, ...cache };
     case "tools/call": {
-      const tool = params.name;
+      const tool = RENAMED[params.name] ?? params.name;
       if (!TOOLS.some((t) => t.name === tool)) throw new RpcError(-32602, `Unknown tool: ${String(params.name).slice(0, 60)}`);
       let s = await open();
       if (!s) return { content: [{ type: "text", text: "2mem is not ready for this AI. The person can connect it again from their AI's settings." }], isError: true };
