@@ -3,13 +3,13 @@
 **Keep what you tell your AI, in files that are yours.**
 
 Tell your AI something once, and it can find it again next month, in another chat, on your phone, or in a
-different AI. Your notes are plain text files in your own private GitHub repository, and the maker of 2mem never
+different AI. Your documents are plain text files in your own private GitHub repository, and the maker of 2mem never
 receives them.
 
 - **It remembers across AIs.** Claude and Gemini first; others that accept a custom connector should work too.
-- **You can see and change everything.** Every note is a readable file, with its full history.
+- **You can see and change everything.** Every document is a readable file, with its full history.
 - **It asks first.** Deleting, cutting a large part, or changing your settings always needs your yes.
-- **Confidential notes stay closed** until you open them for an hour.
+- **Confidential documents stay closed** until you open them for an hour.
 - **It is free.** It runs in your own free GitHub and Cloudflare accounts. You pay for nothing except the
   AI you already use.
 
@@ -29,7 +29,7 @@ It takes about 15 minutes, on a computer. Nothing to install and no code to writ
 ## More
 
 - [Your first day](guide/first-day.md): bring over what your AI already knows about you.
-- [Everyday use](guide/use.md): what 2mem does, confidential notes, editing by hand, updating, stopping.
+- [Everyday use](guide/use.md): what 2mem does, confidential documents, editing by hand, updating, stopping.
 - [What your AI may do](guide/permissions.md), and how to change it in Claude, Gemini, ChatGPT and Grok.
 - [When something goes wrong](guide/help.md)
 - [Privacy and safety](SECURITY.md): who can see what, and how to report a problem.

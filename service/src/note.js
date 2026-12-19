@@ -80,7 +80,7 @@ export const join = (header, body) => `---\n${header}\n---\n${body}`;
 
 export function parse(path, text) {
   const { header, body } = split(text.replace(/\r\n/g, "\n"));
-  let fields = {}, headerError = header === null ? "the note has no header between two --- lines" : null;
+  let fields = {}, headerError = header === null ? "the document has no header between two --- lines" : null;
   if (header !== null) {
     try { fields = parseYaml(header); } catch (e) {
       if (!(e instanceof HeaderError)) throw e;
@@ -227,7 +227,7 @@ export function problems(note, areas) {
     if (!r || typeof r !== "object" || typeof r.path !== "string") add("relates", `each "relates_to" entry needs a path`);
     else if (!r.note && !r.rel) add(`relates:${r.path}`, `the link to ${r.path} needs a short note saying why it is there`);
   }
-  if (bodyLinks(path, note.body).includes(null)) add("link:outside", "a link points outside the notes");
+  if (bodyLinks(path, note.body).includes(null)) add("link:outside", "a link points outside the documents");
   return out;
 }
 
@@ -256,7 +256,7 @@ export async function applyEdits(text, edits, ctx) {
   let { header, body } = split(text.replace(/\r\n/g, "\n"));
   const shown = [];
   let added = 0, already = 0, renamed = null;
-  const needHeader = () => { if (header === null) throw new Refusal("This note has no header. Use a \"rewrite\" edit to give it one."); };
+  const needHeader = () => { if (header === null) throw new Refusal("This document has no header. Use a \"rewrite\" edit to give it one."); };
 
   for (const [i, e] of edits.entries()) {
     const which = edits.length > 1 ? `Edit ${i + 1}: ` : "";
@@ -276,7 +276,7 @@ export async function applyEdits(text, edits, ctx) {
         const inHeader = header?.includes(find);
         throw new Refusal(which + (inHeader
           ? 'That text is in the header. Use a "set", "add" or "remove" edit for header fields.'
-          : "The text to replace was not found. Read the note again and copy the exact text."));
+          : "The text to replace was not found. Read the document again and copy the exact text."));
       }
       if (body.indexOf(find, at + 1) >= 0) throw new Refusal(`${which}The text to replace appears more than once. Include more of the text around it.`);
       body = body.slice(0, at) + put + body.slice(at + find.length);
@@ -296,7 +296,7 @@ export async function applyEdits(text, edits, ctx) {
     } else if (e.op === "set") {
       needHeader();
       if (e.field === "title") throw new Refusal(`${which}Use a "rename" edit to change the title. It also renames the file and updates the links to it.`);
-      if (!SETTABLE.has(e.field)) throw new Refusal(`${which}"${e.field}" cannot be changed here.` + (e.field === "type" ? " Create a new note of the right type, then delete this one." : ` These fields can be changed: ${[...SETTABLE].join(", ")}.`));
+      if (!SETTABLE.has(e.field)) throw new Refusal(`${which}"${e.field}" cannot be changed here.` + (e.field === "type" ? " Create a new document of the right type, then delete this one." : ` These fields can be changed: ${[...SETTABLE].join(", ")}.`));
       let value = e.value;
       if (LISTS.has(e.field) && value !== null && !Array.isArray(value)) throw new Refusal(`${which}"${e.field}" takes a list.`);
       if (typeof value === "string") value = value.trim();
@@ -338,9 +338,9 @@ export async function applyEdits(text, edits, ctx) {
       shown.push(`- title: ${clip(was)}\n+ title: ${clip(title)}`);
     } else if (e.op === "rewrite") {
       const fresh = str("text");
-      if (!e.version) throw new Refusal(`${which}A rewrite needs "version": the version shown when you last read the whole note.`);
+      if (!e.version) throw new Refusal(`${which}A rewrite needs "version": the version shown when you last read the whole document.`);
       if (!ctx.version?.startsWith(e.version) || String(e.version).length < 7) {
-        throw new Refusal(`${which}The note has changed since you read it. Read it again, then make your change on the new text.`);
+        throw new Refusal(`${which}The document has changed since you read it. Read it again, then make your change on the new text.`);
       }
       const part = split(fresh);
       if (part.header !== null) throw new Refusal(`${which}Send only the text below the header. Use "set" for header fields.`);
@@ -363,7 +363,7 @@ export async function applyEdits(text, edits, ctx) {
 }
 
 function parseOrRefuse(header) {
-  try { return parseYaml(header); } catch (e) { throw new Refusal(`The note's header cannot be read: ${e.message}.`); }
+  try { return parseYaml(header); } catch (e) { throw new Refusal(`The document's header cannot be read: ${e.message}.`); }
 }
 
 /** Share of the text that a change takes away, ignoring very small cuts. */

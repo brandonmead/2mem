@@ -153,7 +153,7 @@ export function note({ type = "concept", title, area = "home", status = "stable"
 
 /** Everything a tool call needs, wired to the stand-ins. */
 export async function service(files = {}, app = {}) {
-  const hub = new FakeGitHub({ "README.md": "# Notes\n", "_meta/settings.md": SETTINGS, ...files });
+  const hub = new FakeGitHub({ "README.md": "# Documents\n", "_meta/settings.md": SETTINGS, ...files });
   const db = new FakeD1();
   await loadMeta(db);
   await db.prepare("INSERT INTO apps (id, client, name, host, confidential, created) VALUES ('a1', 'c1', 'Claude', 'claude.ai', 1, 0)").run();

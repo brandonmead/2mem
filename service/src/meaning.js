@@ -7,7 +7,7 @@ const MODEL = "@cf/google/embeddinggemma-2";
 const SIZE = 256;
 const ROW = 258; // an entry as stored: 256 whole numbers from -127 to 127, then its length in two parts
 const PIECE = 3000; // characters in one piece
-const STEP = { notes: 10, pieces: 40 };
+const STEP = { notes: 10, pieces: 20 };
 // How alike a piece must be to count, on its own and compared with the best one. To be tuned on real notes.
 const FLOOR = 0.35, BEHIND_BEST = 0.12;
 export const RESEMBLES = 0.5; // for suggesting a link
@@ -68,7 +68,10 @@ export async function learn(s) {
   try { await findDates(s); } catch (e) { console.warn("dates not found", String(e?.message ?? e).slice(0, 200)); }
   const { results: notes } = await db.prepare(`SELECT d.path, d.sha, d.title, m.marks, m.v, count(*) OVER () AS total FROM documents d
     LEFT JOIN meanings m ON m.path = d.path WHERE m.sha IS NOT d.sha ORDER BY d.path LIMIT ?`).bind(STEP.notes).all();
-  if (!notes.length) return 0;
+  if (!notes.length) {
+    if (s.meta.learning) { await db.prepare("DELETE FROM meta WHERE k = 'learning'").run(); delete s.meta.learning; }
+    return 0;
+  }
   const { results: parts } = await db.prepare("SELECT path, n, heading, extra, text FROM sections WHERE path IN (SELECT value FROM json_each(?)) ORDER BY path, n")
     .bind(JSON.stringify(notes.map((d) => d.path))).all();
 
@@ -98,11 +101,14 @@ export async function learn(s) {
     }
     asks.forEach(([, e], i) => { e[2] = toText(got[i]); });
   }
+  const left = notes[0].total - done;
   // A note that was deleted in the meantime must not get an entry again.
-  await db.batch(plans.map(({ d, entries, whole }) => db.prepare(`INSERT INTO meanings (path, sha, marks, v) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM documents WHERE path = ?1)
+  await db.batch([...plans.map(({ d, entries, whole }) => db.prepare(`INSERT INTO meanings (path, sha, marks, v) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM documents WHERE path = ?1)
     ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, marks = excluded.marks, v = excluded.v`)
-    .bind(d.path, whole ? d.sha : "", JSON.stringify(entries.map(([n, m]) => [n, m])), entries.map((e) => e[2]).join(""))));
-  return notes[0].total - done;
+    .bind(d.path, whole ? d.sha : "", JSON.stringify(entries.map(([n, m]) => [n, m])), entries.map((e) => e[2]).join(""))),
+  db.prepare("INSERT INTO meta (k, v) VALUES ('learning', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(String(left))]);
+  s.meta.learning = String(left);
+  return left;
 }
 
 /**
@@ -111,6 +117,9 @@ export async function learn(s) {
  */
 export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST } = {}) {
   if (!s.ai) return { found: [] };
+  // While most notes have no entry yet, the few that do would come up for every search, so wait.
+  const built = building(s);
+  if (built && built.done * 2 < built.total) return { found: [], building: built };
   const { where, args } = filters(s, f);
   if (!f.type) where.push("d.type <> 'original'");
   let q, rows;
@@ -140,12 +149,22 @@ export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST } =
   }
   best.sort((a, b) => b.alike - a.alike);
   const near = best.slice(0, limit).filter((b) => b.alike >= Math.max(floor, best[0].alike - BEHIND_BEST));
-  if (!near.length) return { found: [], short };
+  if (!near.length) return { found: [], short, building: built };
   const wanted = near.map((b) => [b.path, JSON.parse(b.marks)[b.at][0]]);
   const { results } = await s.db.prepare(`SELECT ${COLUMNS}, s.n, s.heading, substr(s.text, 1, 300) AS snip FROM json_each(?) w
     JOIN documents d ON d.path = w.value ->> 0 JOIN sections s ON s.path = d.path AND s.n = w.value ->> 1`).bind(JSON.stringify(wanted)).all();
   const order = new Map(near.map((b, i) => [b.path, i]));
-  return { found: results.sort((a, b) => order.get(a.path) - order.get(b.path)), short };
+  return { found: results.sort((a, b) => order.get(a.path) - order.get(b.path)), short, building: built };
+}
+
+/**
+ * How many notes have their meaning entry, when not all of them do yet. Null when all do. Read from what `learn`
+ * last wrote, so that a search does not have to count every note.
+ */
+export function building(s) {
+  const left = Number(s.meta.learning) || 0;
+  const { total = 0 } = JSON.parse(s.meta.progress ?? "{}");
+  return left > 0 && total ? { done: Math.max(0, total - left), total } : null;
 }
 
 /** One list from both searches. A note that does well in both comes first; an exact name always leads. */

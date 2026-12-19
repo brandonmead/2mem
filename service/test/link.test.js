@@ -28,7 +28,7 @@ const said = (r) => r.content[0].text;
 
 test("the link goes to the owner's page, and the result comes back after their yes", async () => {
   const { sv, call, back, say } = await setup();
-  const ask = await call("delete_note", { note: "Shed" });
+  const ask = await call("delete_doc", { doc: "Shed" });
   assert.equal(ask.resultType, "input_required");
   const { method, params } = ask.inputRequests.approve;
   assert.equal(method, "elicitation/create");
@@ -37,12 +37,12 @@ test("the link goes to the owner's page, and the result comes back after their y
   assert.match(params.message, /Delete "Shed"/);
 
   // The app saying "accept" is not a yes.
-  const early = await call("delete_note", { note: "Shed" }, { more: back(ask.requestState) });
+  const early = await call("delete_doc", { doc: "Shed" }, { more: back(ask.requestState) });
   assert.equal(early.resultType, "complete"); assert.equal(early.isError, true);
   assert.match(said(early), /Nothing has changed yet/);
   assert.ok(sv.hub.text("concept/shed.md"));
 
-  const waiting = call("delete_note", { note: "Shed" }, { more: back(ask.requestState), wait: 2000 });
+  const waiting = call("delete_doc", { doc: "Shed" }, { more: back(ask.requestState), wait: 2000 });
   await say(ask.requestState, true);
   assert.match(said(await waiting), /said yes and it is done[\s\S]*Deleted "Shed"/);
   assert.equal(sv.hub.text("concept/shed.md"), undefined);
@@ -50,32 +50,32 @@ test("the link goes to the owner's page, and the result comes back after their y
 
 test("no, and not opening the page, both change nothing", async () => {
   const { sv, call, back, say } = await setup();
-  const { requestState } = await call("delete_note", { note: "Shed" });
-  for (const action of ["decline", "cancel", null]) assert.match(said(await call("delete_note", { note: "Shed" }, { more: back(requestState, action) })), /did not open/);
+  const { requestState } = await call("delete_doc", { doc: "Shed" });
+  for (const action of ["decline", "cancel", null]) assert.match(said(await call("delete_doc", { doc: "Shed" }, { more: back(requestState, action) })), /did not open/);
   await say(requestState, false);
-  assert.match(said(await call("delete_note", { note: "Shed" }, { more: back(requestState) })), /said no/);
+  assert.match(said(await call("delete_doc", { doc: "Shed" }, { more: back(requestState) })), /said no/);
   assert.ok(sv.hub.text("concept/shed.md"));
 });
 
-test("opening confidential notes continues the same call", async () => {
+test("opening confidential documents continues the same call", async () => {
   const { call, back, say } = await setup();
-  const args = { note: "Gift", include_confidential: true };
-  const { requestState } = await call("read_note", args);
+  const args = { doc: "Gift", include_confidential: true };
+  const { requestState } = await call("read_doc", args);
   await say(requestState, true);
-  assert.match(said(await call("read_note", args, { more: back(requestState) })), /A kite/);
+  assert.match(said(await call("read_doc", args, { more: back(requestState) })), /A kite/);
 });
 
 test("an app that shows no links gets the link as text, and a made-up state gives nothing away", async () => {
   const { sv, call, back } = await setup();
   for (const can of [null, {}, { form: {} }]) {
-    const r = await call("delete_note", { note: "Shed" }, { can });
+    const r = await call("delete_doc", { doc: "Shed" }, { can });
     assert.equal(r.resultType, "complete"); assert.match(said(r), /\/approve\//);
   }
-  assert.equal((await call("delete_note", { note: "Shed" }, { more: back("made-up") })).resultType, "input_required");
+  assert.equal((await call("delete_doc", { doc: "Shed" }, { more: back("made-up") })).resultType, "input_required");
   // Another AI cannot pick up this one's question.
-  const { requestState } = await call("delete_note", { note: "Shed" });
+  const { requestState } = await call("delete_doc", { doc: "Shed" });
   const other = () => sv.session({ app: { id: "b2", name: "Other", confidential: false } });
-  const r = await call("find_notes", { query: "blue" }, { more: back(requestState), over: other });
+  const r = await call("find_docs", { query: "blue" }, { more: back(requestState), over: other });
   assert.match(said(r), /Shed/); assert.ok(!said(r).includes("approve"));
   assert.ok(sv.hub.text("concept/shed.md"));
 });

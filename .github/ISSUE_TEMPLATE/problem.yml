@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This page is **public**. Leave out your notes, your 2mem address and anything private.
+        This page is **public**. Leave out your documents, your 2mem address and anything private.
         Have you looked at [When something goes wrong](https://github.com/brandonmead/2mem/blob/main/guide/help.md)?
         Everything is read, but a reply or a fix is not promised.
   - type: textarea

@@ -15,7 +15,7 @@ const FILES = {
   "_originals/letter.md": note({ type: "original", title: "Letter", more: 'creator: Ann\nrights: private\nrelates_to:\n  - {path: /concept/garden.md, note: "about it"}\n', body: "Look at [it](/concept/garden.md)." }),
 };
 const call = async (sv, name, args, over) => callTool(await sv.session(over), name, args);
-const rename = (sv, ref, title, over) => call(sv, "update_note", { changes: [{ note: ref, edits: [{ op: "rename", title }] }] }, over);
+const rename = (sv, ref, title, over) => call(sv, "update_doc", { changes: [{ doc: ref, edits: [{ op: "rename", title }] }] }, over);
 
 async function mapIsRight(sv) {
   const fresh = new FakeD1();
@@ -28,7 +28,7 @@ async function mapIsRight(sv) {
 
 test("renaming moves the file and updates every kind of link, in one save", async () => {
   const sv = await service(FILES);
-  await call(sv, "find_notes", {});
+  await call(sv, "find_docs", {});
   const saves = sv.hub.commits.length;
   const { text, error } = await rename(sv, "Garden", "Back garden");
   assert.ok(!error, text);
@@ -36,8 +36,8 @@ test("renaming moves the file and updates every kind of link, in one save", asyn
   assert.match(text, /\/concept\/garden\.md is now \/concept\/back-garden\.md/);
   assert.match(text, /Links updated in: .*Pond/);
   assert.match(text, /original \/_originals\/letter\.md still links to the old file name/);
-  assert.ok(!text.includes("Allergy"), "a hidden note is not named");
-  assert.match(text, /confidential notes were updated too/);
+  assert.ok(!text.includes("Allergy"), "a hidden document is not named");
+  assert.match(text, /confidential documents were updated too/);
 
   assert.equal(sv.hub.text("concept/garden.md"), undefined);
   const now = parse("concept/back-garden.md", sv.hub.text("concept/back-garden.md"));
@@ -57,7 +57,7 @@ test("renaming moves the file and updates every kind of link, in one save", asyn
   await mapIsRight(sv);
 });
 
-test("an AI that may not read confidential notes hears nothing about them", async () => {
+test("an AI that may not read confidential documents hears nothing about them", async () => {
   const sv = await service({ "concept/garden.md": FILES["concept/garden.md"], "reference/tools.md": note({ type: "reference", title: "Tools" }), "record/allergy.md": FILES["record/allergy.md"] }, { confidential: false });
   const { text } = await rename(sv, "Garden", "Back garden");
   assert.ok(!/confidential|allergy/i.test(text), text);
@@ -67,7 +67,7 @@ test("an AI that may not read confidential notes hears nothing about them", asyn
 test("the old title and the old path still find it, and repeating the rename is harmless", async () => {
   const sv = await service(FILES);
   await rename(sv, "/concept/garden.md", "Back garden");
-  for (const ref of ["Garden", "yard", "/concept/garden.md", "Back garden"]) assert.match((await call(sv, "read_note", { note: ref })).text, /^Back garden/, ref);
+  for (const ref of ["Garden", "yard", "/concept/garden.md", "Back garden"]) assert.match((await call(sv, "read_doc", { doc: ref })).text, /^\[Back garden\]/, ref);
   const saves = sv.hub.commits.length;
   assert.match((await rename(sv, "/concept/garden.md", "Back garden")).text, /Nothing changed/);
   assert.equal(sv.hub.commits.length, saves);
@@ -75,17 +75,17 @@ test("the old title and the old path still find it, and repeating the rename is 
 
 test("the history reaches back through renames, and older versions can be read and restored", async () => {
   const sv = await service(FILES);
-  await call(sv, "update_note", { changes: [{ note: "Garden", edits: [{ op: "append", text: "A shed stands here." }] }] });
+  await call(sv, "update_doc", { changes: [{ doc: "Garden", edits: [{ op: "append", text: "A shed stands here." }] }] });
   await rename(sv, "Garden", "Back garden");
   await rename(sv, "Back garden", "Orchard");
-  const { text } = await call(sv, "read_note", { note: "Orchard", show: "history" });
+  const { text } = await call(sv, "read_doc", { doc: "Orchard", show: "history" });
   assert.match(text, /Rename concept\/back-garden\.md to concept\/orchard\.md[\s\S]*Rename concept\/garden\.md to concept\/back-garden\.md[\s\S]*Update concept\/garden\.md[\s\S]*start/);
   assert.equal(text.match(/Rename /g).length, 2, "nothing is listed twice");
   const first = sv.hub.commits[0].oid.slice(0, 10);
-  const old = await call(sv, "read_note", { note: "Orchard", version: first });
+  const old = await call(sv, "read_doc", { doc: "Orchard", version: first });
   assert.match(old.text, /Beds\./);
   assert.ok(!old.text.includes("shed"));
-  const back = await call(sv, "update_note", { changes: [{ note: "Orchard", edits: [{ op: "restore", version: first }] }] });
+  const back = await call(sv, "update_doc", { changes: [{ doc: "Orchard", edits: [{ op: "restore", version: first }] }] });
   assert.ok(!back.error, back.text);
   assert.ok(!sv.hub.text("concept/orchard.md").includes("shed"));
   await mapIsRight(sv);
@@ -103,24 +103,24 @@ test("renaming back undoes it", async () => {
 test("a rename is refused when the name is taken, and nothing changes", async () => {
   const sv = await service({ ...FILES, "concept/c.md": note({ title: "C" }) });
   const saves = sv.hub.commits.length;
-  for (const [title, why] of [["Tools", /already used by "Tools"/], ["C++", /already has the file name/], [" ", /"title" is empty/], ["Allergy", /already used by another note/]]) {
+  for (const [title, why] of [["Tools", /already used by "Tools"/], ["C++", /already has the file name/], [" ", /"title" is empty/], ["Allergy", /already used by another document/]]) {
     const r = await rename(sv, "Garden", title);
     assert.equal(r.error, true, title); assert.match(r.text, why);
   }
-  const set = await call(sv, "update_note", { changes: [{ note: "Garden", edits: [{ op: "set", field: "title", value: "X" }] }] });
+  const set = await call(sv, "update_doc", { changes: [{ doc: "Garden", edits: [{ op: "set", field: "title", value: "X" }] }] });
   assert.match(set.text, /Use a "rename" edit/);
-  const two = await call(sv, "update_note", { changes: ["Garden", "Pond"].map((n) => ({ note: n, edits: [{ op: "rename", title: `${n} 2` }] })) });
-  assert.match(two.text, /Rename one note/);
+  const two = await call(sv, "update_doc", { changes: ["Garden", "Pond"].map((n) => ({ doc: n, edits: [{ op: "rename", title: `${n} 2` }] })) });
+  assert.match(two.text, /Rename one document/);
   assert.equal(sv.hub.commits.length, saves);
 });
 
 test("a change of capitals keeps the file, and other edits can go along", async () => {
   const sv = await service(FILES);
-  await call(sv, "update_note", { changes: [{ note: "Garden", edits: [{ op: "rename", title: "GARDEN" }] }] });
+  await call(sv, "update_doc", { changes: [{ doc: "Garden", edits: [{ op: "rename", title: "GARDEN" }] }] });
   assert.equal(parse("x", sv.hub.text("concept/garden.md")).fields.title, "GARDEN");
-  const r = await call(sv, "update_note", { changes: [
-    { note: "GARDEN", edits: [{ op: "append", text: "New beds." }, { op: "rename", title: "Plot" }] },
-    { note: "Pond", edits: [{ op: "append", text: "Near [it](/concept/garden.md)." }] }] });
+  const r = await call(sv, "update_doc", { changes: [
+    { doc: "GARDEN", edits: [{ op: "append", text: "New beds." }, { op: "rename", title: "Plot" }] },
+    { doc: "Pond", edits: [{ op: "append", text: "Near [it](/concept/garden.md)." }] }] });
   assert.ok(!r.error, r.text);
   assert.match(sv.hub.text("concept/plot.md"), /New beds\./);
   assert.match(sv.hub.text("decision/pond.md"), /Near \[it\]\(\/concept\/plot\.md\)/);
@@ -129,14 +129,14 @@ test("a change of capitals keeps the file, and other edits can go along", async 
 
 test("someone else adding a link at the same moment: the rename catches it", async () => {
   const sv = await service(FILES);
-  await call(sv, "find_notes", {});
+  await call(sv, "find_docs", {});
   sv.hub.beforeCommit = () => { sv.hub.beforeCommit = null; sv.hub.push({ "concept/late.md": note({ title: "Late", body: "[g](garden.md)" }) }); };
   await rename(sv, "Garden", "Plot");
   assert.match(sv.hub.text("concept/late.md"), /\[g\]\(plot\.md\)/);
   await mapIsRight(sv);
 });
 
-test("a note with many links to it is renamed in one save, and the map follows in steps", async () => {
+test("a document with many links to it is renamed in one save, and the map follows in steps", async () => {
   const many = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`concept/n${i}.md`, note({ title: `N${i}`, body: "[g](garden.md)" })]));
   const sv = await service({ ...FILES, ...many });
   while ((await catchUp(await sv.session())).left);

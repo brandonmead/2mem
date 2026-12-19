@@ -41,7 +41,7 @@ export function findings(path, text) {
   return out;
 }
 
-test("nothing in the code points at anyone's notes, computer or inbox", () => {
+test("nothing in the code points at anyone's documents, computer or inbox", () => {
   const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
   assert.ok(files.length > 5);
   const bad = [];

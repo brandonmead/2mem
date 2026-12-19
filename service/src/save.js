@@ -22,10 +22,10 @@ const pathOf = (p) => String(p).trim().replace(/^\/+/, "");
  * It is run again on the newer notes when someone else saved in the meantime.
  */
 async function save(s, plan, approved) {
-  if (s.isPublic) refuse(`Nothing was saved. The notes repository has become public, so anyone can read it. The person should make it private again; their 2mem page explains how: ${s.origin}`);
+  if (s.isPublic) refuse(`Nothing was saved. The documents repository has become public, so anyone can read it. The person should make it private again; their 2mem page explains how: ${s.origin}`);
   for (let attempt = 1; ; attempt++) {
     const { head, left } = await M.catchUp(s);
-    if (left) refuse(`2mem is still reading ${left} changed note${left > 1 ? "s" : ""} from GitHub. Nothing was saved. Try again in a minute.`);
+    if (left) refuse(`2mem is still reading ${left} changed document${left > 1 ? "s" : ""} from GitHub. Nothing was saved. Try again in a minute.`);
     const p = await plan(head);
     const write = p.write.filter((w) => w.text !== w.before);
     if (!write.length && !p.remove.length) return p.reply(null);
@@ -34,7 +34,7 @@ async function save(s, plan, approved) {
     if (p.asks.length) {
       if (!approved) throw new NeedsOwner(p.asks.map((a) => a.title).join("; "), p.asks.map((a) => a.detail).join("\n\n"), shas, p.asks.find((a) => a.hint)?.hint);
       // A yes covers the exact notes the owner was shown, not a later version of them.
-      for (const [path, sha] of Object.entries(shas)) if (approved[path] !== sha) refuse("A note changed after you were asked. Nothing was changed. Ask the AI to try again.");
+      for (const [path, sha] of Object.entries(shas)) if (approved[path] !== sha) refuse("A document changed after you were asked. Nothing was changed. Ask the AI to try again.");
     }
     let commit;
     try {
@@ -45,7 +45,7 @@ async function save(s, plan, approved) {
     } catch (e) {
       if (e instanceof MovedOn) {
         if (attempt < TRIES) continue;
-        refuse("The notes are being changed by someone else right now. Nothing was saved. Try again in a minute.");
+        refuse("The documents are being changed by someone else right now. Nothing was saved. Try again in a minute.");
       }
       throw e;
     }
@@ -57,7 +57,7 @@ async function save(s, plan, approved) {
 
 async function mapSaved(s, head, commit, write, remove) {
   try {
-    const work = [moveHead(s.db, head, commit), ...remove.flatMap((r) => M.forget(s.db, r.path))];
+    const work = [moveHead(s.db, head, commit), ...remove.flatMap((r) => M.forget(s.db, r.path)), ...M.toLearn(s, write.length)];
     for (const w of write) {
       const sha = await blobSha(w.text);
       if (w.path === N.SETTINGS_PATH) {
@@ -95,10 +95,10 @@ async function crossCheck(s, note, also, { before, allowTags }) {
     fresh.length ? s.db.prepare("SELECT DISTINCT tag FROM tags") : s.db.prepare("SELECT 1 WHERE 0"),
   ])).map((r) => r.results);
 
-  const others = new Map(taken.map((t) => [t.key, t.shown ? `"${t.title}" (/${t.path})` : "another note"]));
+  const others = new Map(taken.map((t) => [t.key, t.shown ? `"${t.title}" (/${t.path})` : "another document"]));
   for (const a of also) if (a.path !== note.path) for (const n of [a.fields.title, ...N.aliasesOf(a.fields)]) others.set(N.fold(n), `"${a.fields.title}" in this save`);
   for (const n of names) {
-    if (others.has(N.fold(n)) && !old.has(N.fold(n))) out.errors.push(`The name "${n}" is already used by ${others.get(N.fold(n))}. Add to that note, or choose a different name.`);
+    if (others.has(N.fold(n)) && !old.has(N.fold(n))) out.errors.push(`The name "${n}" is already used by ${others.get(N.fold(n))}. Add to that document, or choose a different name.`);
   }
   const exists = new Set([...there.map((r) => r.path), ...also.map((a) => a.path)]);
   for (const r of N.relatesOf(f)) if (!exists.has(r.path) && !oldLinks.has(r.path)) out.errors.push(`relates_to points at /${r.path}, which does not exist.`);
@@ -121,37 +121,37 @@ const trimReason = (r) => String(r ?? "").replace(/\s+/g, " ").trim().slice(0, 3
 const confidentialNow = (s, f) => N.isConfidential(f) || s.areas.some((a) => a.confidential && a.name === N.areaOf(f));
 
 export async function createNotes(s, args, approved) {
-  const list = args.notes;
-  if (!Array.isArray(list) || !list.length) refuse('"notes" needs at least one note.');
-  if (list.length > 10) refuse("Create at most 10 notes in one save.");
+  const list = args.docs ?? args.notes;
+  if (!Array.isArray(list) || !list.length) refuse('"docs" needs at least one document.');
+  if (list.length > 10) refuse("Create at most 10 documents in one save.");
   const total = list.reduce((n, x) => n + String(x?.body ?? "").length, 0);
-  if (total > N.MAX_NEW_TEXT) refuse(`That is ${total} characters of new text. Send at most ${N.MAX_NEW_TEXT} in one save, then add the rest with update_note and "append".`);
+  if (total > N.MAX_NEW_TEXT) refuse(`That is ${total} characters of new text. Send at most ${N.MAX_NEW_TEXT} in one save, then add the rest with update_doc and "append".`);
 
   const ids = list.map(() => N.newId());
   return save(s, async (head) => {
     const made = list.map((x, i) => {
-      if (!x || typeof x !== "object" || typeof x.title !== "string" || !x.title.trim()) refuse(`Note ${i + 1} needs a title.`);
+      if (!x || typeof x !== "object" || typeof x.title !== "string" || !x.title.trim()) refuse(`Document ${i + 1} needs a title.`);
       const { type, body, relates_to: rel, ...rest } = x;
       const odd = Object.keys(rest).filter((k) => !N.CREATABLE.has(k));
-      if (odd.length) refuse(`Note ${i + 1}: ${odd.map((k) => `"${k}"`).join(", ")} cannot be set on a new note.`);
-      if (!Object.hasOwn(N.TYPES, type ?? "")) refuse(`Note ${i + 1}: "type" must be one of: ${Object.keys(N.TYPES).join(", ")}.`);
-      if (typeof body !== "string") refuse(`Note ${i + 1}: "body" must be the text of the note.`);
+      if (odd.length) refuse(`Document ${i + 1}: ${odd.map((k) => `"${k}"`).join(", ")} cannot be set on a new document.`);
+      if (!Object.hasOwn(N.TYPES, type ?? "")) refuse(`Document ${i + 1}: "type" must be one of: ${Object.keys(N.TYPES).join(", ")}.`);
+      if (typeof body !== "string") refuse(`Document ${i + 1}: "body" must be the text of the document.`);
       const title = N.cleanTitle(x.title);
-      if (!title || title.length > N.MAX_TITLE) refuse(`Note ${i + 1}: the title must have 1 to ${N.MAX_TITLE} characters.`);
-      if (rel !== undefined && !Array.isArray(rel)) refuse(`Note ${i + 1}: "relates_to" must be a list.`);
+      if (!title || title.length > N.MAX_TITLE) refuse(`Document ${i + 1}: the title must have 1 to ${N.MAX_TITLE} characters.`);
+      if (rel !== undefined && !Array.isArray(rel)) refuse(`Document ${i + 1}: "relates_to" must be a list.`);
       const path = `${N.folderOf(type)}/${N.slug(title)}.md`;
       const relates = (rel ?? []).map((r) => (r && typeof r === "object" && r.path ? { ...r, path: `/${pathOf(r.path)}` } : r));
       const text = N.compose({ ...rest, title, type, id: ids[i], status: x.status ?? (type === "original" ? "stable" : "draft"), relates_to: relates, body });
       return { path, text, body };
     });
-    if (new Set(made.map((m) => m.path)).size < made.length) refuse("Two of these notes would get the same file name. Give them clearly different titles.");
+    if (new Set(made.map((m) => m.path)).size < made.length) refuse("Two of these documents would get the same file name. Give them clearly different titles.");
 
     const notes = made.map((m) => N.parse(m.path, m.text));
     const errors = [], warnings = [];
     for (const note of notes) {
       const label = notes.length > 1 ? `${note.fields.title}: ` : "";
       errors.push(...N.problems(note, s.areas).map((p) => label + p.text));
-      if (!note.body.trim()) errors.push(`${label}the note has no text`);
+      if (!note.body.trim()) errors.push(`${label}the document has no text`);
       const c = await crossCheck(s, note, notes, { allowTags: args.allow_new_tags === true });
       errors.push(...c.errors.map((e) => label + e)); warnings.push(...c.warnings);
     }
@@ -163,18 +163,18 @@ export async function createNotes(s, args, approved) {
     if (same.length === made.length) {
       return { write: [], remove: [], asks: [], reply: () => `Already saved, nothing to do: ${made.map((m) => `/${m.path}`).join(", ")}` };
     }
-    there.forEach((t, i) => { if (t && !errors.length) errors.push(`A note already exists at /${made[i].path}. Read it and add to it, or choose a different title.`); });
+    there.forEach((t, i) => { if (t && !errors.length) errors.push(`A document already exists at /${made[i].path}. Read it and add to it, or choose a different title.`); });
     report(errors);
 
     return {
       write: made, remove: [], asks: [],
-      title: made.length === 1 ? `Create ${made[0].path}` : `Create ${made.length} notes`,
+      title: made.length === 1 ? `Create ${made[0].path}` : `Create ${made.length} documents`,
       detail: trimReason(args.reason),
       reply: async () => {
         // The setup page waits for the first note an AI saves, to say that everything works.
         if (!s.meta.first) await setMeta(s.db, "first", { path: made[0].path, title: notes[0].fields.title }).run();
-        return [`Saved ${made.length} new note${made.length > 1 ? "s" : ""}:`,
-          ...made.map((m, i) => `- ${notes[i].fields.title} (/${m.path})${confidentialNow(s, notes[i].fields) ? " [confidential]" : ""}`),
+        return [`Saved ${made.length} new document${made.length > 1 ? "s" : ""}:`,
+          ...made.map((m, i) => `- [${notes[i].fields.title}](/${m.path})${confidentialNow(s, notes[i].fields) ? " [confidential]" : ""}`),
           ...(await advice(s, notes, made.map((m) => m.body), warnings, { fresh: true }))].join("\n");
       },
     };
@@ -184,41 +184,45 @@ export async function createNotes(s, args, approved) {
 /** Things worth doing next. Nothing here is ever done automatically. */
 async function advice(s, notes, texts, warnings, { fresh = false } = {}) {
   const out = warnings.map((w) => `Note: ${w}`);
+  // "Garden plan (/concept/garden-plan.md)" reads like a link but is none, so nothing connects the two.
+  const bare = new Set(texts.flatMap((t) => [...t.replace(/`[^`]*`/g, "").matchAll(/(?<!\])\((\/[^\s()]+\.md)\)/g)].map((m) => m[1])));
+  if (bare.size) out.push(`Note: named in the text but not linked: ${[...bare].slice(0, 5).join(", ")}. Write a link as [Title](/path.md).`);
   for (const [i, note] of notes.entries()) {
     const skip = new Set([note.path, ...notes.map((n) => n.path), ...N.relatesOf(note.fields).map((r) => r.path), ...N.bodyLinks(note.path, note.body).filter(Boolean)]);
     for (const m of await M.mentions(s, texts[i] ?? "", skip)) {
-      out.push(`Possible link: "${note.fields.title}" mentions "${m.title}" (/${m.path}). Add it to relates_to if it really belongs.`);
+      out.push(`Possible link: "${note.fields.title}" mentions [${m.title}](/${m.path}). Add it to relates_to if it really belongs.`);
       skip.add(m.path);
     }
     // Looking for notes about the same thing costs a call to the model, so only for a few new notes.
     if (fresh && notes.length <= 3) {
       const { found: alike } = await closest(s, { query: `${note.fields.title}. ${note.fields.description}` }, { limit: 6, floor: RESEMBLES });
       for (const d of alike.filter((x) => !skip.has(x.path) && x.status !== "deprecated").slice(0, 2)) {
-        out.push(`Possible link: "${note.fields.title}" resembles "${d.title}" (/${d.path}). If they are about the same thing, keep one; if they belong together, link them.`);
+        out.push(`Possible link: "${note.fields.title}" resembles [${d.title}](/${d.path}). If they are about the same thing, keep one; if they belong together, link them.`);
       }
     }
-    if (note.body.length > N.MAX_NEW_TEXT && note.body.length > N.MAX_NOTE / 2) out.push(`"${note.fields.title}" is very long. Splitting it into linked notes will make it easier to use.`);
+    if (note.body.length > N.MAX_NEW_TEXT && note.body.length > N.MAX_NOTE / 2) out.push(`"${note.fields.title}" is very long. Splitting it into linked documents will make it easier to use.`);
   }
   return out;
 }
 
-const LOCKED = "This note is locked, so every change to it needs the person's yes. If they want it open for changes again, they can ask you to unlock it: set the field locked to false. That needs their yes too.";
+const LOCKED = "This document is locked, so every change to it needs the person's yes. If they want it open for changes again, they can ask you to unlock it: set the field locked to false. That needs their yes too.";
 
 export async function updateNotes(s, args, approved) {
   const list = args.changes;
-  if (!Array.isArray(list) || !list.length) refuse('"changes" needs at least one note to change.');
-  if (list.length > 10) refuse("Change at most 10 notes in one save.");
-  for (const c of list) if (!c?.note || !Array.isArray(c.edits) || !c.edits.length) refuse('Each change needs "note" and at least one edit in "edits".');
-  if (list.flatMap((c) => c.edits).filter((e) => e?.op === "rename").length > 1) refuse("Rename one note in each save.");
+  if (!Array.isArray(list) || !list.length) refuse('"changes" needs at least one document to change.');
+  if (list.length > 10) refuse("Change at most 10 documents in one save.");
+  for (const c of list) if (c && typeof c === "object" && c.doc === undefined) c.doc = c.note;
+  for (const c of list) if (!c?.doc || !Array.isArray(c.edits) || !c.edits.length) refuse('Each change needs "doc" and at least one edit in "edits".');
+  if (list.flatMap((c) => c.edits).filter((e) => e?.op === "rename").length > 1) refuse("Rename one document in each save.");
 
   return save(s, async (head) => {
     const targets = [];
     for (const c of list) {
       const restore = c.edits.find((e) => e?.op === "restore");
-      if (pathOf(c.note) === N.SETTINGS_PATH) targets.push(N.SETTINGS_PATH);
-      else targets.push(await findOne(s, c.note, restore));
+      if (pathOf(c.doc) === N.SETTINGS_PATH) targets.push(N.SETTINGS_PATH);
+      else targets.push(await findOne(s, c.doc, restore));
     }
-    if (new Set(targets).size < targets.length) refuse("The same note is listed twice. Put all its edits together.");
+    if (new Set(targets).size < targets.length) refuse("The same document is listed twice. Put all its edits together.");
     const files = await s.gh.files(head, targets);
 
     const errors = [], warnings = [], asks = [], shown = [], done = [];
@@ -242,8 +246,8 @@ export async function updateNotes(s, args, approved) {
           const left = s.areas.filter((a) => a.confidential && !a.gone && !now.some((n) => n.name === a.name)).map((a) => a.name);
           asks.push({ title: "Change your 2mem settings", detail: [
             `Your areas would become: ${now.map((a) => a.name + (a.confidential ? " (confidential)" : "")).join(", ")}`,
-            opened.length && `No longer confidential: ${opened.join(", ")}. Every connected AI would be able to find and read those notes.`,
-            left.length && `No longer an area: ${left.join(", ")}. Notes still in it stay confidential until they get another area.`,
+            opened.length && `No longer confidential: ${opened.join(", ")}. Every connected AI would be able to find and read those documents.`,
+            left.length && `No longer an area: ${left.join(", ")}. Documents still in it stay confidential until they get another area.`,
             r.shown.join("\n")].filter(Boolean).join("\n\n") });
         }
         write.push({ path, text, before, sha: file?.sha });
@@ -261,7 +265,7 @@ export async function updateNotes(s, args, approved) {
         text = N.join(setField(note.header, "changed", null), note.body);
         note = N.parse(path, text);
       }
-      if (text.length > N.MAX_NOTE) errors.push(`${name} would be ${text.length} characters, more than 2mem can look after. Split it into linked notes.`);
+      if (text.length > N.MAX_NOTE) errors.push(`${name} would be ${text.length} characters, more than 2mem can look after. Split it into linked documents.`);
       const knownProblems = new Set(file ? N.problems(old, s.areas).map((p) => p.code) : []);
       for (const p of N.problems(note, s.areas)) (knownProblems.has(p.code) ? warnings : errors).push(`${name}: ${p.text}`);
       notes.push(note); texts.push(c.edits.map((e) => e.with ?? e.text ?? "").join("\n"));
@@ -277,7 +281,7 @@ export async function updateNotes(s, args, approved) {
         // A header that cannot be read must not open a note that says it is locked.
         if (N.isLocked(old.fields) || (old.headerError && /^\s*locked:/im.test(old.header ?? ""))) {
           const opens = !N.isLocked(note.fields);
-          asks.push({ title: `${opens ? "Unlock" : "Change the locked note"} "${title}"`, hint: opens ? null : LOCKED,
+          asks.push({ title: `${opens ? "Unlock" : "Change the locked document"} "${title}"`, hint: opens ? null : LOCKED,
             detail: [opens ? `After this, ${name} can be changed without asking you.` : `${name} is locked, so it only changes with your yes. It stays locked afterwards.`, cut, r.shown.join("\n")].filter(Boolean).join("\n\n") });
         } else if (path.startsWith("_originals/") && note.body !== old.body) {
           asks.push({ title: `Change the original "${title}"`, detail: `Originals are kept word for word. This would change ${name}:\n\n${r.shown.join("\n")}` });
@@ -288,7 +292,7 @@ export async function updateNotes(s, args, approved) {
           asks.push({ title: `Make "${title}" no longer confidential`, detail: `Every connected AI would be able to find and read ${name}.` });
         }
         const moved = Math.abs(note.body.length - old.body.length) > Math.max(1500, old.body.length * 0.2);
-        if (moved && note.fields.description === old.fields.description) warnings.push(`${name}: the text changed a lot. Check that its description still says what the note says.`);
+        if (moved && note.fields.description === old.fields.description) warnings.push(`${name}: the text changed a lot. Check that its description still says what the document says.`);
       }
     }
     const befores = new Map(write.map((w) => [w.path, w.before]));
@@ -302,10 +306,10 @@ export async function updateNotes(s, args, approved) {
     return {
       write, remove, asks, renamed: !!move,
       // The history of a renamed note is followed through this exact title.
-      title: move ? renameTitle(move.from, move.to) : targets.length === 1 ? `Update ${targets[0]}` : `Update ${targets.length} notes`,
+      title: move ? renameTitle(move.from, move.to) : targets.length === 1 ? `Update ${targets[0]}` : `Update ${targets.length} documents`,
       detail: trimReason(args.reason),
       reply: async (commit) => {
-        if (!commit) return `Nothing changed: ${done.every(Boolean) ? "the notes already say this" : "the result is the same as before"}.\n\n${shown.join("\n\n")}`;
+        if (!commit) return `Nothing changed: ${done.every(Boolean) ? "the documents already say this" : "the result is the same as before"}.\n\n${shown.join("\n\n")}`;
         const undo = move ? "Saved. To undo the rename, rename it back." : `Saved. To undo, restore version ${head.slice(0, 10)}.`;
         return [undo, ...(move ? ["", `/${move.from} is now /${move.to}. The old title still finds it.`, linked] : []), "", shown.join("\n\n"), "",
           ...(await advice(s, notes, texts, warnings))].join("\n").trim();
@@ -321,7 +325,7 @@ const renameTitle = (from, to) => `Rename ${from} to ${to}`;
 async function moveNote(s, head, move, { write, notes, remove, errors, warnings }) {
   const { from, to, name } = move;
   const [there] = await s.gh.files(head, [to]);
-  if (there) errors.push(`Another note already has the file name /${to}. Choose a clearly different title.`);
+  if (there) errors.push(`Another document already has the file name /${to}. Choose a clearly different title.`);
 
   const relink = (path, text) => {
     const original = path.startsWith("_originals/");
@@ -342,7 +346,7 @@ async function moveNote(s, head, move, { write, notes, remove, errors, warnings 
   const here = new Set([from, ...write.map((w) => w.path)]);
   const others = (await M.linkedFrom(s, from)).filter((o) => !here.has(o.path));
   if (others.length > MAX_LINKED || others.reduce((n, o) => n + o.size, 0) > MAX_LINKED_TEXT) {
-    refuse("Nothing was saved. Too many notes link to this one to change them all in one save. Keep the title, and add the new name to its aliases instead.");
+    refuse("Nothing was saved. Too many documents link to this one to change them all in one save. Keep the title, and add the new name to its aliases instead.");
   }
   const files = await s.gh.files(head, others.map((o) => o.path));
   const changed = [];
@@ -356,9 +360,9 @@ async function moveNote(s, head, move, { write, notes, remove, errors, warnings 
   const seen = new Set([...notes.map((n) => n.path), ...others.filter((o) => o.shown).map((o) => o.path)]);
   for (const p of move.kept ?? []) if (seen.has(p === from ? to : p)) warnings.push(`The text of the original /${p} still links to the old file name, because originals are kept word for word.`);
   const shown = changed.filter((o) => o.shown);
-  return [shown.length ? `Links updated in: ${shown.slice(0, 20).map((o) => o.title).join(", ")}${shown.length > 20 ? ` and ${shown.length - 20} more` : ""}.` : "No other note you can see needed a link changed.",
+  return [shown.length ? `Links updated in: ${shown.slice(0, 20).map((o) => o.title).join(", ")}${shown.length > 20 ? ` and ${shown.length - 20} more` : ""}.` : "No other document you can see needed a link changed.",
     // Only an AI that may ask for confidential notes is told about them.
-    s.app.confidential && shown.length < changed.length ? "Links in confidential notes were updated too." : ""].filter(Boolean).join(" ");
+    s.app.confidential && shown.length < changed.length ? "Links in confidential documents were updated too." : ""].filter(Boolean).join(" ");
 }
 
 const RENAMED = /^Rename (\S.*?\.md) to (\S.*\.md)$/;
@@ -397,10 +401,10 @@ export async function findOne(s, ref, missingIsFine = false) {
   if (!hits.length && N.isNotePath(pathOf(ref))) hits = [await movedTo(s, pathOf(ref))].filter(Boolean);
   const seen = hits.filter((h) => h.shown);
   if (seen.length === 1) return seen[0].path;
-  if (seen.length > 1) refuse(`More than one note is called "${ref}": ${seen.map((h) => `/${h.path}`).join(", ")}. Use the path.`);
+  if (seen.length > 1) refuse(`More than one document is called "${ref}": ${seen.map((h) => `/${h.path}`).join(", ")}. Use the path.`);
   if (hits.length) throw new Hidden();
   if (missingIsFine && N.isNotePath(pathOf(ref))) return pathOf(ref);
-  refuse(`There is no note called "${ref}". Use find_notes to look for it.`);
+  refuse(`There is no document called "${ref}". Use find_docs to look for it.`);
 }
 
 /** The note exists but is confidential and not open for this AI. */
@@ -408,7 +412,7 @@ export class Hidden extends Error {}
 
 /** The text of a note at an earlier version, or just before it was deleted. */
 export async function olderText(s, path, version) {
-  if (!/^[0-9a-f]{7,40}$/i.test(version)) refuse('"version" is a code like "3f2a91c0de", shown in the note\'s history.');
+  if (!/^[0-9a-f]{7,40}$/i.test(version)) refuse('"version" is a code like "3f2a91c0de", shown in the document\'s history.');
   let [file] = await s.gh.files(version, [path]);
   if (!file) [file] = await s.gh.files(`${version}^`, [path]);
   if (!file) {
@@ -416,15 +420,16 @@ export async function olderText(s, path, version) {
     const names = [...new Set((await historyOf(s, path, 100)).map((h) => h.path))].filter((p) => p !== path);
     file = names.length ? (await s.gh.files(version, names)).find(Boolean) : null;
   }
-  if (!file) refuse(`/${path} did not exist at version ${version}. Ask for the note's history to see its versions.`);
+  if (!file) refuse(`/${path} did not exist at version ${version}. Ask for the document's history to see its versions.`);
   if (!s.open && confidentialNow(s, N.parse(path, file.text).fields)) throw new Hidden();
   return file.text;
 }
 
 export async function deleteNote(s, args, approved) {
-  if (!args.note) refuse('"note" is missing.');
+  const ref = args.doc ?? args.note;
+  if (!ref) refuse('"doc" is missing.');
   return save(s, async (head) => {
-    const path = await findOne(s, args.note);
+    const path = await findOne(s, ref);
     const [file] = await s.gh.files(head, [path]);
     if (!file) refuse(`/${path} no longer exists.`);
     const note = N.parse(path, file.text);
@@ -434,8 +439,8 @@ export async function deleteNote(s, args, approved) {
       write: [], remove: [{ path, sha: file.sha }],
       asks: [{
         title: `Delete "${title}"`,
-        detail: [`/${path}, ${note.body.trim().length} characters.`, ...(N.isLocked(note.fields) ? ["This note is locked."] : []),
-          back.length ? `${back.length} other note${back.length > 1 ? "s link" : " links"} to it: ${back.slice(0, 10).map((b) => b.title).join(", ")}.` : "No other note links to it.",
+        detail: [`/${path}, ${note.body.trim().length} characters.`, ...(N.isLocked(note.fields) ? ["This document is locked."] : []),
+          back.length ? `${back.length} other document${back.length > 1 ? "s link" : " links"} to it: ${back.slice(0, 10).map((b) => b.title).join(", ")}.` : "No other document links to it.",
           "It stays in the history, so it can be brought back later."].join("\n"),
       }],
       title: `Delete ${path}`, detail: trimReason(args.reason),
@@ -444,7 +449,8 @@ export async function deleteNote(s, args, approved) {
   }, approved);
 }
 
-const RUN = { create_note: createNotes, update_note: updateNotes, delete_note: deleteNote };
+// The old names stay for approvals that were waiting when 2mem was updated to 1.1.1.
+const RUN = { create_doc: createNotes, update_doc: updateNotes, delete_doc: deleteNote, create_note: createNotes, update_note: updateNotes, delete_note: deleteNote };
 const ASK_LIFE = 24 * 3600;
 const nowS = () => Math.floor(Date.now() / 1000);
 
@@ -493,7 +499,7 @@ export async function answerAsk(s, id, yes) {
   if (!yes) return finish("declined", "You said no. Nothing was changed.");
   if (ask.kind === "open") {
     const { meta } = await s.db.prepare("UPDATE apps SET open_until = ? WHERE id = ? AND confidential = 1").bind(nowS() + 3600, ask.app).run();
-    return meta.changes ? finish("done", "Your confidential notes are open to this AI for one hour.") : finish("failed", "This AI is not allowed to read confidential notes.");
+    return meta.changes ? finish("done", "Your confidential documents are open to this AI for one hour.") : finish("failed", "This AI is not allowed to read confidential documents.");
   }
   try {
     return await finish("done", await RUN[ask.kind](s, JSON.parse(ask.args), JSON.parse(ask.shas)));

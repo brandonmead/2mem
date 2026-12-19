@@ -11,6 +11,7 @@ test("a moment is shown as the owner's clock shows it", () => {
   assert.equal(localDay("2026-12-17T02:20:04Z", NY), "2026-12-16");
   assert.equal(localTime("2026-12-17T02:20:04Z", NY), "2026-12-16 21:20");
   assert.equal(localTime("2026-12-17T05:00:00Z", NY), "2026-12-17 00:00");
+  assert.equal(localTime("2026-12-17T05:00:00Z", null), "2026-12-17 05:00 UTC");
   assert.equal(localDay("2026-12-17T02:20:04Z", undefined), "2026-12-17");
   assert.equal(localDay("2026-12-17", NY), "2026-12-17"); // kept without its time
 });
@@ -33,11 +34,11 @@ test("only a real time zone is accepted", () => {
 test("an AI sees the owner's dates, in lists, in the history and when it filters", async () => {
   const sv = await service({ "concept/tea.md": note({ title: "Tea", body: "Green." }) });
   const call = async (name, args, zone = NY) => { const s = await sv.session(); s.meta.zone = zone; return (await callTool(s, name, args)).text; };
-  await call("find_notes", {});
+  await call("find_docs", {});
   sv.db.db.exec("UPDATE documents SET updated = '2026-12-17T02:20:04Z'");
-  assert.match(await call("find_notes", { type: "concept" }), /changed 2026-12-16\]/);
-  assert.match(await call("find_notes", { type: "concept" }, null), /changed 2026-12-17\]/);
-  assert.match(await call("find_notes", { changed_since: "2026-12-16" }), /Tea/);
-  assert.match(await call("find_notes", { changed_since: "2026-12-17" }), /No notes match/);
-  assert.match(await call("read_note", { note: "Tea", show: "history" }), /the person's own time \(America\/New_York\)[\s\S]*- [0-9a-f]{10} {2}\d{4}-\d\d-\d\d \d\d:\d\d {2}\S/);
+  assert.match(await call("find_docs", { type: "concept" }), /changed 2026-12-16\)/);
+  assert.match(await call("find_docs", { type: "concept" }, null), /changed 2026-12-17\)/);
+  assert.match(await call("find_docs", { changed_since: "2026-12-16" }), /Tea/);
+  assert.match(await call("find_docs", { changed_since: "2026-12-17" }), /No documents match/);
+  assert.match(await call("read_doc", { doc: "Tea", show: "history" }), /the person's own time \(America\/New_York\)[\s\S]*- [0-9a-f]{10} {2}\d{4}-\d\d-\d\d \d\d:\d\d {2}\S/);
 });

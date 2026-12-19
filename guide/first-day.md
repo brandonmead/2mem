@@ -12,8 +12,8 @@ The AI you have used the most has probably picked up a good deal about you. Ask 
 Read the list before you keep any of it. Some lines will be out of date, and some you never said. Then, in an AI that
 is connected to 2mem, paste the lines you want and say:
 
-> Save these to 2mem as a few notes, grouped by subject. Keep what I decided apart from what is only a preference. Show me the
-> list of notes when you are done.
+> Save these to 2mem as a few documents, grouped by subject. Keep what I decided apart from what is only a preference. Show me the
+> list of documents when you are done.
 
 ## Tell it the things you keep explaining
 
@@ -28,8 +28,8 @@ Pick a few, and say each one the way you would say it to a friend:
 
 Start a new chat, on your phone if you like, and ask about one of them: "What did we decide about the car, and why?"
 
-Then open your notes on GitHub and look at the file. Those are the words your AI will read next year, so if one is wrong, say
-so now: "That note is wrong. It was the blue one."
+Then open your documents on GitHub and look at the file. Those are the words your AI will read next year, so if one is wrong, say
+so now: "That document is wrong. It was the blue one."
 
 ## From tomorrow
 
