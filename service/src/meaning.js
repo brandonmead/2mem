@@ -173,7 +173,7 @@ export async function learn(s) {
 export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST, look = LOOK } = {}) {
   if (!s.ai) return { found: [] };
   // While most notes have no entry yet, the few that do would come up for every search, so wait.
-  const built = building(s);
+  const built = await building(s);
   if (built && built.done * 2 < built.total) return { found: [], building: built };
   const { where, args } = filters(s, f);
   where.push(ORIGINALS(f), EXCLUDED(f));
@@ -219,13 +219,19 @@ export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST, lo
 }
 
 /**
- * How many notes have their meaning entry, when not all of them do yet. Null when all do. Read from what `learn`
- * last wrote, so that a search does not have to count every note.
+ * How many notes have their meaning entry, when not all of them do yet. Null when all do. Notes are counted only then:
+ * the total in `progress` is from the last time they were read from GitHub, and does not know later saves.
  */
-export function building(s) {
+export async function building(s) {
   const left = Number(s.meta.learning) || 0;
-  const { total = 0 } = JSON.parse(s.meta.progress ?? "{}");
-  return left > 0 && total ? { done: Math.max(0, total - left), total } : null;
+  const total = left > 0 ? await known(s.db, s.meta.progress) : 0;
+  return total ? { done: Math.max(0, total - left), total } : null;
+}
+
+/** How many notes there are: those in the database, or while they are still being read from GitHub, all that are there. */
+export async function known(db, progress) {
+  const { done = 0, total = 0 } = JSON.parse(progress ?? "{}");
+  return done < total ? total : (await db.prepare("SELECT count(*) AS n FROM documents").first()).n;
 }
 
 /** One list from both searches. A note that does well in both comes first; an exact name always leads. */
@@ -239,6 +245,12 @@ export function together(byWords, byMeaning, limit) {
       all.set(r.path, { ...d, score, why: "is close in meaning", parts: [{ n, heading, snip: snip.replace(/^#+ .*\n+/, "") }] });
     }
   });
-  for (const h of all.values()) if (weight(h) > 1) { h.score *= weight(h); h.why += ", and has a higher search priority"; }
+  // A long list holds many words, so words alone also find it for questions about something else. A higher priority counts
+  // only when its meaning fits too, or when there is nothing to tell that from.
+  const fits = new Set(byMeaning.map((r) => r.path));
+  for (const h of byWords) if (weight(h) > 1 && (fits.has(h.path) || !fits.size)) {
+    const lifted = all.get(h.path);
+    lifted.score *= weight(h); lifted.why += ", and has a higher search priority";
+  }
   return [...all.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }

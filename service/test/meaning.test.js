@@ -49,6 +49,10 @@ test("while most documents have no meaning yet, a search uses words only and say
   await study();
   assert.equal((await sv.db.prepare("SELECT v FROM meta WHERE k = 'learning'").first()), null, "cleared once all are done");
   assert.doesNotMatch(await call("find_docs", { query: "holiday" }), /Search by meaning (is|covers)/);
+
+  // Documents saved through 2mem count too, although nothing was read from GitHub again.
+  await call("create_doc", { docs: [{ type: "concept", title: "Fresh", description: "New.", area: "home", body: "Something new." }] });
+  assert.match(await call("find_docs", { query: "holiday" }), /Search by meaning covers 3 of 4 documents so far/);
 });
 
 test("a document is found by meaning when no word matches", async () => {
