@@ -77,8 +77,9 @@ Locked decides whether it can be changed. A document can be both.
 2mem puts the best matches first, and for nearly all documents that is enough. For the few where it is not, tell your AI:
 
 - "Give my task list a **higher** search priority": for a main list or overview that other documents keep getting ahead of. It moves
-  up in searches it already fits, and does not turn up in others.
+  up when both its words and its meaning fit your question, and stays where it was in all other searches.
 - "Give these meeting exports a **lower** search priority": for raw material that gets in the way. It is still found, after the rest.
+  Did you make a tidy list from raw exports? Lower the exports too, or they come before the list.
 - "**Exclude** this document from search": it no longer turns up in searches. You still get to it by its full name, through a link, or
   by asking "which documents are excluded from search?". This is not for secrets: use confidential for those.
 

@@ -6,7 +6,7 @@ import { GitHub } from "./github.js";
 import { decline, openLinks, suggest } from "./hints.js";
 import { catchUp, setAsideNotes, strayAreas } from "./map.js";
 import { handleMcp } from "./mcp.js";
-import { learn, roughen } from "./meaning.js";
+import { known, learn, roughen } from "./meaning.js";
 import * as O from "./owner.js";
 import * as P from "./pages.js";
 import { answerAsk } from "./save.js";
@@ -136,8 +136,9 @@ async function progress(c) {
   try {
     const { left } = await catchUp(s);
     const { v } = (await c.db.prepare("SELECT v FROM meta WHERE k = 'progress'").first()) ?? { v: '{"done":0,"total":0}' };
+    const total = await known(c.db, v);
     // Learning their meaning takes the most computing time, so the page leaves that to the work in the background.
-    return Response.json({ ...JSON.parse(v), left, learning: Number(s.meta.learning) || 0, step });
+    return Response.json({ done: left ? JSON.parse(v).done : total, total, left, learning: Number(s.meta.learning) || 0, step });
   } catch (e) {
     if (!e.status) throw e;
     return Response.json({ error: e.message, step });

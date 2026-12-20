@@ -97,3 +97,13 @@ test("an outdated document with a higher priority still comes lower, and an exac
   assert.deepEqual(order(hit("a"), hit("b", { search_priority: "higher", status: "deprecated" })), ["a", "b"]);
   assert.deepEqual(order(hit("a", { named: true }), hit("b", { search_priority: "higher" })), ["a", "b"]);
 });
+
+test("a higher priority counts only where words and meaning both fit", () => {
+  const hit = (path, more) => ({ path, title: path, status: "stable", search_priority: "", every: true, why: "", parts: [], snip: "", ...more });
+  const list = (more) => hit("list", { search_priority: "higher", ...more }), order = (w, m) => together(w, m, 9).map((h) => h.path);
+  assert.deepEqual(order([hit("a"), list()], [hit("a"), list()]), ["list", "a"]);
+  assert.deepEqual(order([hit("a"), list()], [hit("b")]), ["a", "b", "list"], "only its words fit");
+  assert.deepEqual(order([hit("a")], [hit("b"), list()]).at(-1), "list", "only its meaning fits");
+  assert.ok(!together([hit("a"), list()], [hit("b")], 9).some((h) => h.why.includes("priority")));
+  assert.deepEqual(order([hit("a"), list()], []), ["list", "a"], "without search by meaning, the words decide");
+});

@@ -26,7 +26,9 @@ at **API token**. Open that token, add the permission **D1: Edit**, save, and re
 | "GitHub no longer lets this service reach the documents" | Open your 2mem page, then **Help and troubleshooting**, and follow the link to choose your documents repository again |
 | "GitHub asks us to slow down" | Wait a few minutes |
 | "2mem does not answer", or a Cloudflare page that says **Error 1102** | Cloudflare's free plan allows a small amount of computing time, and 2mem used more, most likely while reading many documents. Close your 2mem page, and try again in an hour. Nothing is lost, and 2mem goes on by itself |
-| Search misses a document you can see on GitHub | Open your 2mem page, then **Help and troubleshooting**, and press **Read all documents again** |
+| Search misses a document you can see on GitHub | Ask your AI "which documents are excluded from search?". If it is not one of those, open your 2mem page, then **Help and troubleshooting**, and press **Read all documents again** |
+| The document you want is not the first result, or another one keeps getting in its way | Ask your AI to add the words you use as other names of the document, or [change what comes first](use.md#what-comes-first-in-a-search) |
+| "Search by meaning covers 99 of 100 documents so far" | Nothing. A document you just saved is found by its words at once, and by its meaning about a minute later |
 | "Your documents repository is public" | On GitHub, open the repository's **Settings**, scroll to the end, and change its visibility to private. Then press **Check again** on your 2mem page |
 | The AI does not look in your documents by itself | Say "look in 2mem". Check in the AI's settings that 2mem is switched on for that chat |
 
