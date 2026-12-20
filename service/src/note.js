@@ -17,13 +17,22 @@ export const TYPES = {
 export const STATUSES = {
   draft: "not yet trustworthy",
   stable: "trustworthy as written",
+  unfinished: "only the first part of a long text; the rest is not saved yet",
   deprecated: "kept for history, not to be relied on",
+};
+/** Where a document comes in a search, for the few that should not simply be found like the others. */
+export const PRIORITIES = {
+  higher: "a main list or overview that should come first",
+  lower: "raw material, or less important than the rest",
+  excluded: "left out of every search; only its name, a link or a list leads to it",
 };
 export const SETTINGS_PATH = "_meta/settings.md";
 export const MAX_NEW_TEXT = 40_000;
 export const MAX_NOTE = 1_000_000;
+/** How a text that is too long for one save goes in. Until the last part, everybody can see that something is missing. */
+export const IN_PARTS = 'Save the first part with the status "unfinished". Then add the rest with update_doc and "append", one part after another, each with the version the last save gave. With the last part, set the status to draft or stable.';
 
-const FIELDS = new Set(["type", "title", "description", "id", "status", "area", "confidential", "locked", "tags", "aliases",
+const FIELDS = new Set(["type", "title", "description", "id", "status", "area", "confidential", "locked", "search_priority", "tags", "aliases",
   "relates_to", "creator", "rights", "license", "sources", "generated", "verified", "superseded_by", "derived_from",
   "derived_sections", "created", "changed", "copied"]);
 /** For notes brought in from elsewhere: when they were made, last changed, and copied. In universal time. */
@@ -141,6 +150,8 @@ export function findSection(body, name) {
 
 /** A save that is refused, with the reason in plain words. */
 export class Refusal extends Error {}
+/** A save that waits for a choice only the person can make. */
+export class Question extends Refusal {}
 
 const LINK = /\]\(\s*<?([^)\s>]+\.md)(?:#[^)\s>]*)?>?(?:\s+"[^"]*")?\s*\)/g;
 
@@ -168,6 +179,15 @@ export function bodyLinks(path, body) {
   }
   return [...out];
 }
+/** "Garden plan (/concept/garden-plan.md)" reads like a link but is none, so nothing connects the two. Code is left out. */
+export const bareLinks = (text) => [...new Set([...text.replace(/`[^`]*`/g, "").matchAll(/(?<!\])\(\/([^\s()]+\.md)\)/g)].map((m) => m[1]))];
+/** What to do about one of them, exact enough for a single replace edit when the title is written out in the text. */
+export function asLink(text, { title, path }) {
+  const plain = `${title} (/${path})`, link = `[${title}](/${path})`;
+  return text.includes(plain) ? `replace "${plain}" with "${link}"` : `write the link to /${path} as ${link}`;
+}
+/** The same for a parsed note. One save asks for them several times, and in a long note finding them takes a while. */
+export const linksOf = (note) => (note.links ??= bodyLinks(note.path, note.body));
 
 /**
  * Point every link to `from` at a new file name in the same folder. Only link targets change, never
@@ -195,8 +215,12 @@ export const pointersOf = (f) => [["superseded_by", "replaced by this"], ["deriv
 const isOn = (v) => !["", "false", "no", "off", "0"].includes(fold(v ?? ""));
 /** An area that cannot be read keeps the note closed too. */
 export const isConfidential = (f) => isOn(f.confidential) || (!areaOf(f) && asList(f.area).length > 0);
+/** The same, with the areas the owner keeps closed. */
+export const confidentialNow = (areas, f) => isConfidential(f) || areas.some((a) => a.confidential && a.name === areaOf(f));
 /** Confidential is about who sees a note. Locked is about whether it can change. */
 export const isLocked = (f) => isOn(f.locked);
+/** Empty for nearly all documents, and for a word 2mem does not know: that must never hide anything. */
+export const priorityOf = (f) => (Object.hasOwn(PRIORITIES, fold(f.search_priority ?? "")) ? fold(f.search_priority) : "");
 /** A day, or a moment in universal time. Null when it is neither. */
 export const momentOf = (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d)?Z)?$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
@@ -213,6 +237,7 @@ export function problems(note, areas) {
   }
   if (f.type && f.type !== type) add("type", `type "${f.type}" does not match the folder "${path.split("/")[0]}"`);
   if (f.status && !Object.hasOwn(STATUSES, f.status)) add("status", `status "${f.status}" must be one of: ${Object.keys(STATUSES).join(", ")}`);
+  if (f.search_priority && !priorityOf(f)) add("search_priority", `search_priority "${f.search_priority}" must be one of: ${Object.keys(PRIORITIES).join(", ")}. Without this line a document is found like any other`);
   if (type === "original") {
     for (const k of ["creator", "rights"]) if (!f[k]) add(`missing:${k}`, `"${k}" is missing: an original says who made it and how it may be used`);
   } else if (!f.area) add("missing:area", `"area" is missing`);
@@ -227,7 +252,7 @@ export function problems(note, areas) {
     if (!r || typeof r !== "object" || typeof r.path !== "string") add("relates", `each "relates_to" entry needs a path`);
     else if (!r.note && !r.rel) add(`relates:${r.path}`, `the link to ${r.path} needs a short note saying why it is there`);
   }
-  if (bodyLinks(path, note.body).includes(null)) add("link:outside", "a link points outside the documents");
+  if (linksOf(note).includes(null)) add("link:outside", "a link points outside the documents");
   return out;
 }
 
@@ -255,7 +280,7 @@ const lines = (mark, s) => clip(s.trim()).split("\n").map((l) => `${mark} ${l}`)
 export async function applyEdits(text, edits, ctx) {
   let { header, body } = split(text.replace(/\r\n/g, "\n"));
   const shown = [];
-  let added = 0, already = 0, renamed = null;
+  let added = 0, already = 0, renamed = null, inOrder = !isUnfinished(header);
   const needHeader = () => { if (header === null) throw new Refusal("This document has no header. Use a \"rewrite\" edit to give it one."); };
 
   for (const [i, e] of edits.entries()) {
@@ -287,6 +312,11 @@ export async function applyEdits(text, edits, ctx) {
       if (!add) throw new Refusal(`${which}"text" is empty.`);
       const [from, to] = e.section ? findSection(body, e.section) : [0, body.length];
       if (body.slice(from, to).trimEnd().endsWith(add)) { already++; shown.push(`(already at the end)\n${lines("=", add)}`); continue; }
+      // Two parts of a long text sent at the same time would end up in any order.
+      if (!inOrder && !e.section) {
+        if (!sameVersion(e.version, ctx.version)) throw new Refusal(`${which}This document is unfinished, so its parts have to arrive one after another. Its version is now ${ctx.version?.slice(0, 10)}, and it ends with "${body.trimEnd().slice(-120).trimStart()}". If your part comes right after that, send it with this version. If not, send the missing part first.`);
+        inOrder = true;
+      }
       const before = body.slice(0, to).trimEnd(), after = body.slice(to);
       // A list item joins the list above it; anything else starts a new paragraph.
       const tight = /^([-*+]|\d+[.)]) /.test(add) && /^\s*([-*+]|\d+[.)]) /.test(before.slice(before.lastIndexOf("\n") + 1));
@@ -339,7 +369,7 @@ export async function applyEdits(text, edits, ctx) {
     } else if (e.op === "rewrite") {
       const fresh = str("text");
       if (!e.version) throw new Refusal(`${which}A rewrite needs "version": the version shown when you last read the whole document.`);
-      if (!ctx.version?.startsWith(e.version) || String(e.version).length < 7) {
+      if (!sameVersion(e.version, ctx.version)) {
         throw new Refusal(`${which}The document has changed since you read it. Read it again, then make your change on the new text.`);
       }
       const part = split(fresh);
@@ -358,9 +388,12 @@ export async function applyEdits(text, edits, ctx) {
       shown.push(`(brought back the version from ${clip(e.version, 12)})`);
     } else throw new Refusal(`${which}"${e.op}" is not a kind of edit. Use replace, append, set, add, remove, rename, rewrite or restore.`);
   }
-  if (added > MAX_NEW_TEXT) throw new Refusal(`That is ${added} characters of new text. Send at most ${MAX_NEW_TEXT} in one save, then add the rest with "append".`);
+  if (added > MAX_NEW_TEXT) throw new Refusal(`That is ${added} characters of new text. Send at most ${MAX_NEW_TEXT} in one save. ${IN_PARTS}`);
   return { text: header === null ? body : join(header, body), shown, already: already === edits.length, renamed };
 }
+
+const sameVersion = (said, version) => String(said ?? "").length >= 7 && !!version?.startsWith(said);
+const isUnfinished = (header) => /^status:[ \t]*["']?unfinished\b/m.test(header ?? "");
 
 function parseOrRefuse(header) {
   try { return parseYaml(header); } catch (e) { throw new Refusal(`The document's header cannot be read: ${e.message}.`); }
@@ -372,20 +405,27 @@ export function isLargeCut(before, after) {
   return a - b > 400 && (a - b) / a >= 0.25;
 }
 
-/** The owner's areas, from the list under "## Areas" in the settings file. */
+/** How often 2mem compares all documents by itself, in days. */
+export const OFTEN = { daily: 1, weekly: 7, monthly: 30, off: 0 };
+
+/**
+ * The owner's areas, from the list under "## Areas" in the settings file, and how often to check, from the first line
+ * with one of those words under "## Regular check". `every` is empty when it is not there.
+ */
 export function parseSettings(text) {
   const areas = [];
-  let body = split(text).body, here = false;
+  let body = split(text).body, here = "", every = "";
   for (const line of body.split("\n")) {
     const h = /^##\s+(.*?)\s*$/.exec(line);
-    if (h) { here = fold(h[1]) === "areas"; continue; }
+    if (h) { here = fold(h[1]); continue; }
+    if (here === "regular check") every ||= /^[\s*+_`"'-]*(daily|weekly|monthly|off)\b(?!\s*,)/i.exec(line)?.[1].toLowerCase() ?? "";
     // People edit this list by hand, so "**Health & Fitness** [Confidential]: ..." has to work too.
-    const m = here && /^\s*[-*+]\s+([^:]+?)\s*(?::(.*))?$/.exec(line);
+    const m = here === "areas" && /^\s*[-*+]\s+([^:]+?)\s*(?::(.*))?$/.exec(line);
     if (!m) continue;
     const name = areaKey(m[1].replace(/[([][^)\]]*[)\]]/g, " "));
     if (name) areas.push({ name, confidential: (/\bconfidential\b/i.test(m[1]) && name !== "confidential") || /[([]\s*confidential\s*[)\]]/i.test(line), about: (m[2] ?? "").trim() });
   }
-  return { areas };
+  return { areas, every };
 }
 
 /** The areas in the settings now, without the ones `keepClosed` remembers. */

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { catchUp } from "../src/map.js";
 import { parse, relink } from "../src/note.js";
+import { historyOf } from "../src/save.js";
 import { loadMeta } from "../src/store.js";
 import { callTool } from "../src/tools.js";
 import { FakeD1, note, service } from "./fakes.js";
@@ -89,6 +90,27 @@ test("the history reaches back through renames, and older versions can be read a
   assert.ok(!back.error, back.text);
   assert.ok(!sv.hub.text("concept/orchard.md").includes("shed"));
   await mapIsRight(sv);
+});
+
+test("the history of a renamed document is asked for in one go, and is the same as one name after another", async () => {
+  const sv = await service(FILES);
+  for (const [from, to] of [["Garden", "Back garden"], ["Back garden", "Orchard"], ["Orchard", "Plot"]]) {
+    await rename(sv, from, to);
+    await call(sv, "update_doc", { changes: [{ doc: to, edits: [{ op: "append", text: `Now ${to}.` }] }] });
+  }
+  // Somebody puts another document at an old address. Its saves do not belong to this one.
+  for (const t of ["one", "two"]) sv.hub.push({ "concept/garden.md": note({ title: "Something else", body: t }) }, `Other ${t}`);
+  const ask = async (limit, aliases = true) => {
+    const s = await sv.session(), rounds = [];
+    if (!aliases) s.db = { prepare: () => ({ bind: () => ({ all: async () => ({ results: [] }) }) }) };
+    const get = s.gh.history.bind(s.gh); let busy = 0;
+    s.gh.history = async (...a) => { if (!busy++) rounds.push(a[0]); await new Promise((r) => setTimeout(r, 5)); try { return await get(...a); } finally { busy--; } };
+    return { list: await historyOf(s, "concept/plot.md", limit), rounds: rounds.length };
+  };
+  const all = await ask(20), slow = await ask(20, false);
+  assert.equal(all.list.length, 7); assert.equal(all.rounds, 1); assert.equal(slow.rounds, 4);
+  assert.ok(!all.list.some((h) => h.message.startsWith("Other")));
+  for (const limit of [1, 2, 3, 4, 5, 6, 7, 20]) assert.deepEqual((await ask(limit)).list, slow.list.slice(0, limit), `limit ${limit}`);
 });
 
 test("renaming back undoes it", async () => {

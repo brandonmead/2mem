@@ -193,9 +193,24 @@ test("a long list comes in pages, without gaps or repeats", async () => {
 test("a database from before this version is extended, and nothing in it is lost", async () => {
   const db = new FakeD1();
   await loadMeta(db);
-  for (const c of ["locked", "created", "copied"]) db.db.exec(`ALTER TABLE documents DROP COLUMN ${c}`);
+  for (const c of ["locked", "created", "copied", "search_priority"]) db.db.exec(`ALTER TABLE documents DROP COLUMN ${c}`);
   db.db.exec("UPDATE meta SET v = '1' WHERE k = 'schema'; INSERT INTO meta VALUES ('zone', 'UTC'); INSERT INTO documents VALUES ('concept/x.md', 'abc', 'n1', 'concept', 'X', '', 'stable', 'home', 0, 5, NULL, '[]')");
   const meta = await loadMeta(db);
-  assert.equal(meta.schema, "2"); assert.equal(meta.zone, "UTC");
-  assert.deepEqual({ ...(await db.prepare("SELECT title, locked, created FROM documents").first()) }, { title: "X", locked: 0, created: null });
+  assert.equal(meta.schema, "6"); assert.equal(meta.zone, "UTC");
+  assert.deepEqual({ ...(await db.prepare("SELECT title, locked, created, search_priority FROM documents").first()) }, { title: "X", locked: 0, created: null, search_priority: "" });
+});
+
+test("the update from 1.1.1 keeps everything, also when the old version was put back for a while", async () => {
+  const db = new FakeD1();
+  await loadMeta(db);
+  db.db.exec("INSERT INTO meanings VALUES ('concept/x.md', 'abc', '[]', 'old', NULL); ALTER TABLE meanings DROP COLUMN rough; UPDATE meta SET v = '2' WHERE k = 'schema'");
+  const row = async () => ({ ...(await db.prepare("SELECT * FROM meanings").first()) });
+  let meta = await loadMeta(db);
+  assert.deepEqual([meta.schema, meta.roughen], ["6", "yes"]);
+  assert.deepEqual(await row(), { path: "concept/x.md", sha: "abc", marks: "[]", v: "old", rough: null });
+  // 1.1.1 knows nothing about the new column, so what it left there may belong to an older text.
+  db.db.exec("UPDATE meanings SET rough = 'stale'; UPDATE meta SET v = '2' WHERE k = 'schema'; DELETE FROM meta WHERE k = 'roughen'");
+  meta = await loadMeta(db);
+  assert.deepEqual([meta.schema, meta.roughen], ["6", "yes"]);
+  assert.equal((await row()).rough, null);
 });

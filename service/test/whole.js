@@ -95,6 +95,7 @@ const claude = new Ai("Claude", "https://claude.ai/api/mcp/auth_callback");
 test("1. before setup: only the first step is there, and it cannot be skipped", async () => {
   const page = await owner.go("/");
   assert.equal(page.status, 200, page.text);
+  for (const text of ["This is your own 2mem page. Bookmark it now.", "First check whose GitHub account is signed in."]) assert.ok(page.text.includes(text), text);
   const manifest = JSON.parse(field(page.text, "manifest"));
   assert.deepEqual(manifest.default_permissions, { contents: "write", metadata: "read" });
   assert.equal(manifest.public, false);
@@ -114,7 +115,7 @@ test("2. setup: connection, refusals, then a private repository", async () => {
   assert.equal((await owner.go(`/setup/app?code=abc&state=wrong`)).status, 400);
   const r = await owner.go(`/setup/app?code=abc&state=${owner.state}`);
   assert.equal(r.status, 303, r.text);
-  assert.match((await owner.go("/")).text, /Step 2 of 4/);
+  assert.match((await owner.go("/")).text, /Step 2 of 4[\s\S]*You have two repositories, and this step is about your documents/);
   assert.match((await stranger.go("/")).text, /someone&#39;s private memory|someone's private memory/);
 
   hub.isPrivate = false;
@@ -129,7 +130,7 @@ test("2. setup: connection, refusals, then a private repository", async () => {
   assert.equal(done.status, 303, done.text);
   assert.deepEqual([...hub.now.files.keys()].sort(), ["README.md", "_meta/settings.md"]);
   const home = await owner.go("/");
-  assert.match(home.text, /Step 3 of 4/);
+  assert.match(home.text, /Step 3 of 4[\s\S]*No Connect button\?[\s\S]*Tool permissions[\s\S]*Does it still say step 3\?/);
   assert.match(home.text, /connectorUrl=http%3A%2F%2F127/);
   const p = JSON.parse((await owner.go("/progress", { form: {} })).text);
   assert.deepEqual(p, { done: 0, total: 0, left: 0, learning: 0, step: "ai" });
@@ -205,11 +206,14 @@ test("6. saving, finding, reading and changing documents", async () => {
   assert.equal(JSON.parse((await owner.go("/progress", { form: { zone: "Pacific/Auckland" } })).text).step, "won");
   assert.equal((await owner.go("/progress", { form: { zone: "<b>nowhere" } })).status, 200); // ignored
   assert.match((await owner.go("/")).text, /Congratulations[\s\S]*\/blob\/main\/decision\/summer-trip\.md"[^>]*>Summer trip<[\s\S]*What Claude may do now[\s\S]*2mem\.org\/permissions[\s\S]*settings\/security[\s\S]*profile\/authentication/);
+  // The switches for each AI are there before "Finish" is pressed, because the page says they are.
+  const won = (await owner.go("/")).text;
+  for (const text of ["<h2>Now fill your 2mem</h2>", "ask me up to 10 short questions", "<h2>Remind your AI to use it</h2>", "<h2>Connected AIs</h2>", "<h2>Check once: what Cloudflare can reach</h2>", "Let it ask me</button>", "Disconnect</button>", "Finish and go to my management page</button>"]) assert.ok(won.includes(text), text);
   assert.match((await claude.use("find_docs", {})).text, /^1 document\. For the person it is now 20\d\d-\d\d-\d\d \d\d:\d\d \(Pacific\/Auckland\)\./);
   assert.equal((await stranger.go("/done", { form: {} })).status, 401);
   assert.equal((await owner.go("/done", { form: {} })).to, "/");
   const home = (await owner.go("/")).text;
-  assert.match(home, /Connected AIs/);
+  assert.match(home, /Manage your 2mem[\s\S]*Connected AIs/);
   assert.ok(!home.includes("Congratulations"));
   assert.ok(hub.text("decision/summer-trip.md").includes("[Sam, decided]"));
   assert.match((await claude.use("find_docs", { query: "where are we going in july" })).text, /Summer trip/);
@@ -345,6 +349,23 @@ test("9. a larger collection arrives, the map is remade, and a public repository
   for (let i = 0; i < 3; i++) assert.equal((await minute()).status, 200);
   const after = JSON.parse((await owner.go("/progress", { form: {} })).text);
   assert.deepEqual([after.left, after.done], [0, 71]);
+  // A save is answered at once; what it could be linked to is looked up by the next minute's work, and told once.
+  const saved = await claude.use("create_doc", { docs: [{ type: "concept", title: "Beach", description: "x", area: "home", body: "The same pebbles as in number 4 and number 5." }] });
+  assert.match(saved.text, /^Saved/); assert.ok(!saved.text.includes("Possible link"));
+  for (let i = 0; i < 2; i++) assert.equal((await minute()).status, 200);
+  assert.match((await claude.use("find_docs", {})).text, /^Possible links[\s\S]*\[Beach\]\S+ mentions \[Number 4\]/);
+  assert.ok(!(await claude.use("find_docs", {})).text.includes("Possible link"));
+  // Once an hour it looks whether the regular check is due. All is well, so only the owner's page says so.
+  assert.equal((await fetch(`${origin}/cdn-cgi/local/scheduled?cron=${encodeURIComponent("* * * * *")}&time=${Date.UTC(2026, 11, 18, 9, 17)}`)).status, 200);
+  assert.match((await claude.use("find_docs", {})).text, /^71 documents/); // one more is confidential
+  await owner.go("/done", { form: {} });
+  assert.match((await owner.go("/")).text, /compares all your documents daily[^<]*Last time, [^<]*It found all 72 documents in place\./);
+  assert.deepEqual([(await stranger.go("/ok")).status, await (await fetch(`${origin}/ok`)).text()], [200, "ok\n"]);
+  // Only the owner can say that something was seen, and the page never breaks on what it is given.
+  assert.notEqual((await stranger.go("/seen", { form: { key: "a" } })).to, "/");
+  assert.equal((await owner.go("/seen", { form: { key: "a" } })).to, "/");
+  assert.notEqual((await stranger.go("/no-link", { form: { src: "a", dst: "b" } })).to, "/");
+  assert.equal((await owner.go("/no-link", { form: { src: "a", dst: "b" } })).to, "/");
   // An AI that still has the old names of the tools can go on.
   assert.match((await claude.use("find_notes", { query: "pebbles", limit: 3 })).text, /Number/);
   assert.match((await claude.use("read_note", { note: "Number 3" })).text, /Pebbles/);

@@ -5,6 +5,8 @@ This replaces step 2 of [the setup](setup.md), with a few more presses. The othe
 1. **[Copy the program on GitHub](https://github.com/brandonmead/2mem/fork)**. Press **Create fork**. This copy is public,
    because it holds only the program. Never put documents in it.
 2. Open [Cloudflare](https://dash.cloudflare.com), choose **Continue with GitHub**, and open **Workers & Pages**.
+   Already signed in? First make sure it is your own account and the one you want to use.
+   [Your profile](https://dash.cloudflare.com/profile) shows its email address.
 3. Press **Create application**, choose **GitHub**, and pick your copy, named `2mem`.
 4. Fill in these three and leave the rest. Press **Save and Deploy**.
 

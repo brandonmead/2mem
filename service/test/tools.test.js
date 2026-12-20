@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { catchUp, fullText } from "../src/map.js";
-import { isConfidential, parse, split } from "../src/note.js";
-import { answerAsk } from "../src/save.js";
+import { catchUp, fullText, oneSection } from "../src/map.js";
+import { findSection, isConfidential, parse, slug, split } from "../src/note.js";
+import { answerAsk, datedTitle } from "../src/save.js";
 import { SignInStore } from "../src/store.js";
 import { callTool } from "../src/tools.js";
 import { FakeD1, note, service } from "./fakes.js";
-import { loadMeta } from "../src/store.js";
+import { loadMeta, setMeta } from "../src/store.js";
 
 const FILES = {
   "specification/garden-plan.md": note({ type: "specification", title: "Garden plan", more: 'tags: [garden, spring]\naliases: [vegetable patch]\nrelates_to:\n  - {path: /reference/tools.md, note: "spades and forks"}\n',
@@ -31,7 +31,7 @@ async function assertMapIsRight(sv) {
   const s = await sv.session();
   const again = { ...s, db: fresh, meta: await loadMeta(fresh), areas: [], gh: Object.assign(Object.create(Object.getPrototypeOf(s.gh)), s.gh, { db: fresh }) };
   while ((await catchUp(again)).left);
-  const dump = (db) => ["SELECT path, sha, id, type, title, description, status, area, confidential, size, problems FROM documents ORDER BY path", "SELECT * FROM tags ORDER BY 1, 2",
+  const dump = (db) => ["SELECT path, sha, id, type, title, description, status, area, confidential, size, problems, search_priority FROM documents ORDER BY path", "SELECT * FROM tags ORDER BY 1, 2",
     "SELECT * FROM names ORDER BY 1, 2", "SELECT * FROM links ORDER BY 1, 2", "SELECT path, n, level, title, heading, extra, text FROM sections ORDER BY 1, 2"].map((q) => db.db.prepare(q).all());
   assert.deepEqual(dump(sv.db), dump(fresh));
   sv.db.db.exec("INSERT INTO words (words, rank) VALUES ('integrity-check', 1)");
@@ -48,6 +48,21 @@ test("search finds sections, explains why, and leaves out originals and confiden
   assert.match(text, /Confidential documents also match\.$/);
   assert.match((await call(sv, "find_docs", { query: "watering", type: "original" })).text, /Watering guide/);
   await assertMapIsRight(sv);
+});
+
+test("a document found further down and linked to the first results gets a number; the order above it stays", async () => {
+  const files = { "reference/tasks.md": note({ type: "reference", title: "Tasks", description: "Everything that is open.", body: `${"Paint the fence and call the school. ".repeat(60)}\n\nWork through these, and then the next one.` }),
+    "reference/projects.md": note({ type: "reference", title: "Projects", more: 'relates_to:\n  - {path: /reference/tasks.md, note: "the steps"}\n  - {path: /reference/people.md, note: "who helps"}\n', body: "Work next: the shed." }),
+    "reference/people.md": note({ type: "reference", title: "People", body: "Names and numbers." }) };
+  for (let i = 0; i < 10; i++) files[`concept/n${i}.md`] = note({ title: `Number ${i}`, body: `Work next ${"and so on ".repeat(i + 3)}` });
+  const sv = await setup(files);
+  const numbered = (t) => [...t.matchAll(/^\d+\. \[([^\]]+)\]/gm)].map((m) => m[1]);
+  const { text } = await call(sv, "find_docs", { query: "what should I work on next" }), wide = (await call(sv, "find_docs", { query: "what should I work on next", limit: 20 })).text;
+  assert.equal(numbered(text)[0], "Projects", text);
+  assert.ok(numbered(wide).indexOf("Tasks") >= 8, "it is too far down to be among the first eight by itself");
+  assert.deepEqual(numbered(text), [...numbered(wide).slice(0, 8), "Tasks"]);
+  assert.match(text, /9\. \[Tasks\][\s\S]*has all the words, and is linked to the first results\)/);
+  assert.match(text, /Linked to these:\n- \[People\][^\n]*who helps$/, "what the search did not find stays a neighbour, and nothing is listed twice");
 });
 
 test("search does not need every word to match, and knows other names", async () => {
@@ -71,8 +86,30 @@ test("linked documents come along, and connections show stated links and mention
 test("a document named in the text without a link is pointed out, and a real link is not", async () => {
   const sv = await setup();
   const add = async (title, body) => (await call(sv, "create_doc", { docs: [{ type: "concept", title, description: "Where things are.", area: "home", body }] })).text;
-  assert.match(await add("Shed", "See Tools (/reference/tools.md)."), /named in the text but not linked: \/reference\/tools\.md\. Write a link as \[Title\]\(\/path\.md\)/);
+  const problems = async (over) => (await call(sv, "find_docs", { problems: true }, over)).text;
+  assert.equal(await problems(), "No documents match.");
+  const fix = 'replace "Tools (/reference/tools.md)" with "[Tools](/reference/tools.md)"';
+  assert.ok((await add("Shed", "See Tools (/reference/tools.md).")).includes(`named in the text but not linked: /reference/tools.md. Fix it now with update_doc: ${fix}.`));
+  // It stays in the list of problems until it is fixed, also when the save's own answer was ignored.
+  assert.ok((await problems()).includes(`Named in the text but not linked (1). Fix each with update_doc:\n- In [Shed](/concept/shed.md): ${fix}`));
+  const fixed = await call(sv, "update_doc", { changes: [{ doc: "Shed", edits: [{ op: "replace", find: "Tools (/reference/tools.md)", with: "[Tools](/reference/tools.md)" }] }] });
+  assert.ok(/^Saved/.test(fixed.text) && !fixed.text.includes("not linked"), fixed.text);
+  assert.equal(await problems(), "No documents match.");
+
   assert.ok(!(await add("Attic", "See [Tools](/reference/tools.md), or `x (/reference/tools.md)`.")).includes("not linked"));
+  assert.ok((await add("Cellar", "The tools (/reference/tools.md) are here.")).includes("write the link to /reference/tools.md as [Tools](/reference/tools.md)"));
+  // A confidential document and one that does not exist get the same answer, and neither is listed.
+  for (const [title, path] of [["Porch", "concept/secret-gift"], ["Roof", "concept/nowhere"]]) {
+    assert.ok((await add(title, `See it (/${path}.md).`)).includes(`not linked: /${path}.md. Write a link as [Title](/path.md).`));
+  }
+  const listed = await problems();
+  assert.match(listed, /not linked \(1\)[\s\S]*Cellar/);
+  assert.doesNotMatch(listed, /Attic|Porch|Roof|gift/);
+});
+
+test("an original that names a document without a link is left as it is", async () => {
+  const sv = await setup({ ...FILES, "_originals/letter.md": note({ type: "original", title: "Letter", more: "creator: Someone\nrights: personal copy\n", body: "See Tools (/reference/tools.md)." }) });
+  assert.equal((await call(sv, "find_docs", { problems: true })).text, "No documents match.");
 });
 
 test("a new document is remembered as one whose meaning is still to be learned", async () => {
@@ -90,6 +127,7 @@ test("lists, filters, problems and the overview", async () => {
   const bad = (await call(sv, "find_docs", { problems: true })).text;
   assert.match(bad, /Broken[\s\S]*status "done" must be one of/);
   assert.ok(!bad.includes("unreadable"), "a document with an unreadable header is treated as confidential");
+  assert.match(bad, /Confidential documents also match\./);
   assert.doesNotMatch(bad, /no longer in the person's settings|in their text to a file/);
   const more = await setup({ ...FILES, "concept/old-area.md": note({ title: "Shed", area: "garage" }), "concept/linky.md": note({ title: "Linky", body: "See [the plan](/concept/nowhere.md)." }) });
   const extra = (await call(more, "find_docs", { problems: true })).text;
@@ -98,6 +136,18 @@ test("lists, filters, problems and the overview", async () => {
   const all = (await call(sv, "find_docs", {})).text;
   assert.match(all, /health \(confidential\)/);
   assert.match(all, /Tags in use: garden 1, spring 1/);
+});
+
+test("the AI can always tell the way to the person's own 2mem page", async () => {
+  const sv = await setup();
+  const add = async (title) => (await call(sv, "create_doc", { docs: [{ type: "concept", title, description: "Where things are.", area: "home", body: "Behind the house." }] })).text;
+  assert.match((await call(sv, "find_docs", {})).text, /The person's own 2mem page, for connected AIs, approvals and updates: https:\/\/my\.example\.com$/);
+  assert.match(await add("Shed"), /^Saved 1 new document:[\s\S]*first document from an AI[\s\S]*finish the setup: https:\/\/my\.example\.com$/);
+  assert.ok(!(await add("Attic")).includes("my.example.com"), "only with the first one");
+  // Someone who skipped the test sentence has finished the setup already.
+  const skipped = await setup();
+  await setMeta(skipped.db, "welcomed", "yes").run();
+  assert.ok(!(await call(skipped, "create_doc", { docs: [{ type: "concept", title: "Shed", description: "Where things are.", area: "home", body: "Behind the house." }] })).text.includes("finish the setup"));
 });
 
 test("reading: whole document, section, outline, history, earlier version", async () => {
@@ -163,13 +213,12 @@ test("several documents are saved together or not at all", async () => {
   await assertMapIsRight(sv);
 });
 
-test("creating: linked pair, defaults, id, and a suggested link", async () => {
+test("creating: linked pair, defaults and id", async () => {
   const sv = await setup();
   const r = await call(sv, "create_doc", { docs: [
     { type: "procedure", title: "Prune the roses", description: "When and how to prune.", area: "home", body: "## Steps\n\n1. Follow the Garden plan.", relates_to: [{ path: "/concept/roses.md", note: "which kinds" }] },
     { type: "concept", title: "Roses", description: "The kinds we have.", area: "home", body: "Climbers." }] });
   assert.match(r.text, /^Saved 2 new documents/);
-  assert.match(r.text, /mentions \[Garden plan\]\(\/specification\/garden-plan\.md\)/);
   const n = parse("x", sv.hub.text("procedure/prune-the-roses.md"));
   assert.equal(n.fields.status, "draft");
   assert.match(n.fields.id, /^n[0-9a-z]{10}$/);
@@ -180,7 +229,60 @@ test("creating: linked pair, defaults, id, and a suggested link", async () => {
   assert.equal(sv.hub.commits.length, commits);
   const again = await call(sv, "create_doc", { docs: [{ type: "concept", title: "Roses", description: "Something else.", area: "home", body: "Climbers." }] });
   assert.equal(again.error, true);
-  assert.match(again.text, /^NOT SAVED\. Nothing was created[\s\S]*already exists at \/concept\/roses\.md[\s\S]*tell the person/);
+  assert.match(again.text, /^NOT SAVED YET\. The name "Roses" is already used by \[Roses\]\(\/concept\/roses\.md\)\. Ask the person/);
+});
+
+test("a name that is taken is a question for the person, with a name that works right away", async () => {
+  const sv = await setup();
+  const make = (title, over, more) => call(sv, "create_doc", { docs: [{ type: "specification", title, description: "Another one.", area: "home", body: "Text.", ...more }] }, over);
+  await call(sv, "find_docs", {});
+  await sv.db.prepare("INSERT INTO meta (k, v) VALUES ('zone', 'America/New_York')").run();
+  const saves = sv.hub.commits.length;
+  const r = await make("Garden plan");
+  assert.equal(r.error, true);
+  assert.match(r.text, /- Add this to that document[\s\S]*- Save it under another name[\s\S]*- Save it now as[\s\S]*Do not choose for them\. Only when nobody can answer now/);
+  assert.ok(!/do it now and try again/.test(r.text), "the AI is not told to solve it alone");
+  // Another document's other name, a name that only leads to the same file, and a document of another type.
+  for (const title of ["Vegetable patch", "Garden plan!", "New car"]) assert.match((await make(title)).text, /^NOT SAVED YET[\s\S]*already used by \[/, title);
+  assert.equal(sv.hub.commits.length, saves);
+  const dated = /Save it now as "(.*?)"\./.exec(r.text)[1];
+  assert.match(dated, /^Garden plan \(\d{4}-\d\d-\d\d \d\d:\d\d\)$/);
+  const before = sv.hub.text("specification/garden-plan.md");
+  assert.match((await make(dated)).text, /^Saved 1 new document/);
+  assert.equal(sv.hub.text("specification/garden-plan.md"), before, "the existing document is untouched");
+
+  const hidden = (await make("Secret gift")).text;
+  assert.match(hidden, /another document, which is confidential[\s\S]*open their confidential documents/); assert.ok(!hidden.includes("secret-gift.md"));
+  const other = (await make("Secret gift", { app: { id: "a1", name: "Claude", confidential: false } })).text;
+  assert.match(other, /already used by another document\./); assert.ok(!/confidential|Add this/.test(other), other);
+
+  const two = await call(sv, "create_doc", { docs: ["Tools", "Brand new"].map((title) => ({ type: "concept", title, description: "d", area: "home", body: "x" })) });
+  assert.match(two.text, /^NOT SAVED YET\. The name "Tools"/); assert.equal(sv.hub.commits.length, saves + 1, "all or nothing");
+  const both = await make("Tools", {}, { area: "boat" });
+  assert.match(both.text, /^NOT SAVED\. [\s\S]*area "boat"[\s\S]*The name "Tools" is already used by "Tools" \(\/reference\/tools\.md\)\. Ask the person/);
+});
+
+test("the name with the date and time also works for long titles and other alphabets", () => {
+  for (const t of ["Plan", "A very long title that goes on ".repeat(6).trim(), "計画".repeat(60), "!!!"]) {
+    const name = datedTitle(t, "Europe/Amsterdam", "2026-12-18T20:05:00Z");
+    assert.match(name, /\(2026-12-18 21:05\)$/); assert.ok(name.length <= 200);
+    assert.notEqual(slug(name), slug(t)); assert.match(slug(name), /2026-12-18-21-05$/);
+  }
+});
+
+test("a section is read without the rest of the document, the same as from the whole text", async () => {
+  const body = "Intro.\n\n# One\n\nFirst.\n\n## Deep\n\nDeeper.\n\n### Deepest\n\nBottom.\n\n# Two\n\nSecond.\n\n# Twice\n\na\n\n# Twice\n\nb\n\n# Last\n\nEnd.";
+  const sv = await setup({ "concept/parts.md": note({ title: "Parts", body }) });
+  await call(sv, "find_docs", {});
+  const whole = parse("x", sv.hub.text("concept/parts.md")).body;
+  for (const name of ["One", "deep", "## Deepest", "Two", "Last"]) {
+    const got = await oneSection(await sv.session(), "concept/parts.md", name);
+    assert.equal(got.map((p) => p.text).join(""), whole.slice(...findSection(whole, name)), name);
+  }
+  const read = async (section) => (await call(sv, "read_doc", { doc: "Parts", section })).text;
+  assert.match(await read("One"), /First\.[\s\S]*Bottom\.$/);
+  assert.match(await read("Twice"), /2 sections are called "Twice"/);
+  assert.match(await read("Nope"), /There is no section called "Nope"\. Sections: One; Deep;/);
 });
 
 test("creating is refused with a list of everything wrong", async () => {
@@ -338,7 +440,13 @@ test("confidential documents open for one AI, for an hour, after the owner's yes
   const until = sv.db.db.prepare("SELECT open_until FROM apps WHERE id = 'a1'").get().open_until;
   assert.ok(until > Date.now() / 1000 + 3500 && until <= Date.now() / 1000 + 3600);
   const open = { open: true };
-  assert.match((await call(sv, "read_doc", { doc: "Secret gift", include_confidential: true }, open)).text, /birthday/);
+  assert.match((await call(sv, "read_doc", { doc: "Secret gift", include_confidential: true }, open)).text, /^\[Secret gift\][^\n]*confidential[\s\S]*birthday/);
+  // While they are open, every list says which ones are confidential: by themselves, or by their area.
+  const found = (await call(sv, "find_docs", { query: "watering" }, open)).text;
+  assert.match(found, /\[Secret gift\]\(\/concept\/secret-gift\.md\) \([^)]*, confidential[,)]/);
+  assert.match(found, /\[Doctor visit\]\(\/record\/doctor-visit\.md\) \(record, stable, health, confidential[,)]/);
+  for (const title of ["Garden plan", "Tools"]) assert.ok(!new RegExp(`\\[${title}\\][^\\n]*confidential`).test(found), title);
+  assert.match((await call(sv, "find_docs", { type: "record" }, open)).text, /\[Doctor visit\][^\n]*confidential/);
   const r = await call(sv, "update_doc", { changes: [{ doc: "Secret gift", edits: [{ op: "set", field: "confidential", value: false }] }] }, open);
   assert.match(r.text, /no longer confidential/);
   assert.ok(isConfidential(parse("x", sv.hub.text("concept/secret-gift.md")).fields));

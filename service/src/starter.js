@@ -37,5 +37,12 @@ your AI. Add "(confidential)" to keep a whole area out of ordinary answers.
 - interests: hobbies, learning, travel and ideas
 - health (confidential): medical matters
 - money (confidential): accounts, insurance and taxes
+
+## Regular check
+
+2mem compares all your documents on GitHub with its own copy, and tells you only when something is wrong.
+The line below says how often. It can be daily, weekly, monthly or off.
+
+- daily
 `,
 };

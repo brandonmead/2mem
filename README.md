@@ -29,9 +29,12 @@ It takes about 15 minutes, on a computer. Nothing to install and no code to writ
 ## More
 
 - [Your first day](guide/first-day.md): bring over what your AI already knows about you.
+- [Help your AI use 2mem well](guide/instructions.md): a short text for your AI's own instructions.
 - [Everyday use](guide/use.md): what 2mem does, confidential documents, editing by hand, updating, stopping.
 - [What your AI may do](guide/permissions.md), and how to change it in Claude, Gemini, ChatGPT and Grok.
-- [When something goes wrong](guide/help.md)
+- [2mem in a team](guide/teams.md)
+- [When something goes wrong](guide/help.md), and how to go back to the version before.
+- [The regular check](guide/regular-check.md): how 2mem looks after itself, and how often.
 - [Privacy and safety](SECURITY.md): who can see what, and how to report a problem.
 - [For developers](service/README.md)
 

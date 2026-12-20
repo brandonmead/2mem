@@ -22,8 +22,20 @@ Your AI's own app can ask you too: [what your AI may do, and how to change it](p
 A question stays open for a day. Yes covers exactly what you were shown: if the document changed in between,
 nothing happens and the AI has to ask again.
 
-When something cannot be saved, for example because the name is already taken, 2mem tells your AI the reason and that it has to
-pass it on to you. In doubt, ask "did you save that?": the answer to a save that worked names the file.
+When a new document has the name of one you already have, your AI asks what you want: add it to that document, save it under
+another name, or save it now with the date and time after its name. If nobody is there to answer, as in a scheduled task, it does
+the last and tells you. The existing document is never changed without your choice.
+
+When something cannot be saved, 2mem tells your AI the reason and that it has to pass it on to you. In doubt, ask "did you save
+that?": the answer to a save that worked names the file.
+
+A minute or more after a save, 2mem looks for documents the new text could be linked to. Your AI hears about them the next time it uses
+2mem, in that chat or another one. Nothing is linked by itself. What nobody linked is not lost: say "go through the possible links in my
+2mem", or open **Possible links** on your 2mem page, where **Not needed** takes one away for good.
+
+A long text goes in as several saves. Until the last part is in, the document has the status **unfinished** wherever it
+appears, so nobody takes half a text for the whole. When a part does not arrive, the parts before it stay, and other documents are not
+affected. Is one still unfinished half a day later? Then the [regular check](regular-check.md) tells you.
 
 ## Areas
 
@@ -43,8 +55,9 @@ Ordinary answers leave these documents out.
 
 To let an AI ask for them, open your 2mem page and press **Let it ask me** next to that AI. It then tells you when confidential
 documents also match, and each time you can open them for one hour, for that AI only. Until you press it, an AI cannot ask for them,
-and searches do not tell it that they match. Decide this for each AI: what it reads is kept under that company's own privacy
-rules. Google, for example, says people may read some Gemini chats.
+and searches do not tell it that they match. While they are open, search results mark each one as
+confidential. Decide this for each AI: what it reads is kept under that company's own privacy rules. Google, for example, says
+people may read some Gemini chats.
 
 This prevents surprises, such as a medical document turning up in a chat about dinner. It is not a vault. What an
 AI has read stays in that conversation, and anyone who can sign in to your GitHub or your Cloudflare can read everything.
@@ -58,6 +71,20 @@ links to it inside a locked document are updated, so they keep working.
 
 **Locked and confidential are different.** Confidential decides who sees a document: ordinary answers leave it out.
 Locked decides whether it can be changed. A document can be both.
+
+## What comes first in a search
+
+2mem puts the best matches first, and for nearly all documents that is enough. For the few where it is not, tell your AI:
+
+- "Give my task list a **higher** search priority": for a main list or overview that other documents keep getting ahead of. It moves
+  up in searches it already fits, and does not turn up in others.
+- "Give these meeting exports a **lower** search priority": for raw material that gets in the way. It is still found, after the rest.
+- "**Exclude** this document from search": it no longer turns up in searches. You still get to it by its full name, through a link, or
+  by asking "which documents are excluded from search?". This is not for secrets: use confidential for those.
+
+"Set it back to normal" undoes it. In the file itself it is one line at the top, such as `search_priority: higher`. Use it sparingly: when
+everything is higher, nothing is. Often another name helps more: add the words you use yourself, such as "my tasks", as other names of
+the document. A document that is out of date can get the status **deprecated** instead, which also puts it lower.
 
 ## Incognito and temporary chats
 
@@ -109,6 +136,10 @@ Say "undo that", or "bring back the garden plan from last week". Every version i
 ## Updates
 
 Your AI tells you when there is a new version, and your 2mem page shows what to press. Nothing updates by itself.
+
+After an update, 2mem checks that all your documents are still there and the same, and the first AI you use tells you the result. It
+also [checks regularly](regular-check.md), and then speaks up only when something is wrong. An update went badly? [Go back to the
+version before](help.md#going-back-to-the-version-before).
 
 Want an email as well? Open [2mem on GitHub](https://github.com/brandonmead/2mem), press **Watch**, then **Custom**, and tick
 **Releases**.
