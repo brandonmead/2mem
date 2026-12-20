@@ -14,7 +14,7 @@ export function record(db, note, sha, { updated = null, old = null } = {}) {
   const title = text(f.title).trim() || path.split("/").at(-1).replace(/\.md$/, "");
   const names = [[title, "title"], ...N.aliasesOf(f).map((a) => [a, "alias"])]
     .map(([name, kind]) => [N.fold(name), kind, firstWord(name)]).filter(([k]) => k);
-  const links = new Map(N.bodyLinks(path, note.body).filter((l) => l && l !== path).map((l) => [l, [l, 0, ""]]));
+  const links = new Map(N.linksOf(note).filter((l) => l && l !== path).map((l) => [l, [l, 0, ""]]));
   for (const r of N.pointersOf(f)) if (r.path !== path) links.set(r.path, [r.path, 1, r.why]);
   for (const r of N.relatesOf(f)) if (r.path !== path) links.set(r.path, [r.path, 1, r.note || r.rel]);
   const tags = [...new Set(N.tagsOf(f))];
@@ -23,15 +23,15 @@ export function record(db, note, sha, { updated = null, old = null } = {}) {
   const now = rows(note.body);
 
   const out = [
-    db.prepare(`INSERT INTO documents (path, sha, id, type, title, description, status, area, confidential, size, updated, problems, locked, created, copied)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, id = excluded.id, type = excluded.type,
+    db.prepare(`INSERT INTO documents (path, sha, id, type, title, description, status, area, confidential, size, updated, problems, locked, created, copied, search_priority)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, id = excluded.id, type = excluded.type,
       title = excluded.title, description = excluded.description, status = excluded.status, area = excluded.area,
       confidential = excluded.confidential, size = excluded.size, updated = coalesce(excluded.updated, updated), problems = excluded.problems,
-      locked = excluded.locked, created = excluded.created, copied = excluded.copied`)
+      locked = excluded.locked, created = excluded.created, copied = excluded.copied, search_priority = excluded.search_priority`)
       .bind(path, sha, text(f.id) || null, N.typeOfPath(path), title, text(f.description), text(f.status), N.areaOf(f),
         // A header nobody can read might have said "confidential", so treat it that way until it is fixed.
         N.isConfidential(f) || note.headerError ? 1 : 0, note.body.length, updated, JSON.stringify(N.problems(note, []).map((p) => p.text)),
-        N.isLocked(f) ? 1 : 0, N.momentOf(f.created), N.momentOf(f.copied)),
+        N.isLocked(f) ? 1 : 0, N.momentOf(f.created), N.momentOf(f.copied), N.priorityOf(f)),
     db.prepare("DELETE FROM tags WHERE path = ?").bind(path),
     db.prepare("INSERT OR IGNORE INTO tags (tag, path) SELECT value, ?1 FROM json_each(?2)").bind(path, JSON.stringify(tags)),
     db.prepare("DELETE FROM names WHERE path = ?").bind(path),
@@ -74,7 +74,7 @@ function* chunks(rows, limit = 600_000) {
   if (part.length) yield part;
 }
 
-export const forget = (db, path) => ["documents WHERE path", "tags WHERE path", "names WHERE path", "links WHERE src", "sections WHERE path", "meanings WHERE path"]
+export const forget = (db, path) => ["documents WHERE path", "tags WHERE path", "names WHERE path", "links WHERE src", "sections WHERE path", "meanings WHERE path", "hints WHERE path"]
   .map((t) => db.prepare(`DELETE FROM ${t} = ?`).bind(path));
 
 const firstWord = (s) => N.fold(s).match(/[\p{L}\p{N}]+/u)?.[0] ?? "";
@@ -96,6 +96,15 @@ export const setAsideNotes = async (db) => (await db.prepare("SELECT path FROM d
 const ATTEMPTS = 3, APART = 10_000;
 
 const OUTSIDE = 30; // changes remembered by name
+
+/** SQL: the meaning of this note is not known, or it is from an older text. A note waiting to be read again does not count. */
+export const UNKNOWN = "d.sha <> '' AND m.sha IS NOT d.sha";
+/** Count those, when several notes were read at once: after "Read all documents again" most are known already. */
+const countUnknown = (db) => [
+  db.prepare(`INSERT INTO meta (k, v) SELECT 'learning', CAST(count(*) AS TEXT) FROM documents d LEFT JOIN meanings m ON m.path = d.path WHERE ${UNKNOWN}
+    ON CONFLICT (k) DO UPDATE SET v = excluded.v`),
+  db.prepare("SELECT v FROM meta WHERE k = 'learning'"),
+];
 
 /** Write down that some notes still need their meaning, so that the next run in the background works on them. */
 export function toLearn(s, n) {
@@ -126,8 +135,9 @@ export async function catchUp(s, { files = STEP_FILES, bytes = STEP_BYTES } = {}
   let first = [];
   if ((settings?.sha ?? "") !== (meta.settings_sha ?? "")) {
     const [file] = settings ? await gh.files(head, [N.SETTINGS_PATH]) : [null];
-    s.areas = N.keepClosed(s.areas, N.parseSettings(file?.text ?? "").areas);
-    first = [setMeta(db, "areas", s.areas), setMeta(db, "settings_sha", settings?.sha ?? null)];
+    const now = N.parseSettings(file?.text ?? "");
+    s.areas = N.keepClosed(s.areas, now.areas);
+    first = [setMeta(db, "areas", s.areas), setMeta(db, "every", now.every || null), setMeta(db, "settings_sha", settings?.sha ?? null)];
     meta.settings_sha = settings?.sha ?? "";
   }
 
@@ -183,9 +193,14 @@ export async function catchUp(s, { files = STEP_FILES, bytes = STEP_BYTES } = {}
   const to = left ? meta.head ?? "" : head;
   if (to || meta.head) work.unshift(moveHead(db, meta.head ?? "", to));
   work.push(setMeta(db, "progress", { done: notes.length - left, total: notes.length }));
-  if (step.length) work.push(setMeta(db, "trying", null), ...toLearn(s, step.length));
+  if (step.length) work.push(setMeta(db, "trying", null));
   if (outside) work.push(setMeta(db, "outside", outside));
-  try { await db.batch(work); } catch (e) {
+  const count = step.length > 0 && !!s.ai;
+  if (count) work.push(...countUnknown(db));
+  try {
+    const did = await db.batch(work);
+    if (count) meta.learning = did.at(-1).results[0].v;
+  } catch (e) {
     if (!isMoved(e)) throw e;
     // Another request moved the map first. Its result is as good as ours; look again.
     Object.assign(meta, { head: undefined }, Object.fromEntries((await db.prepare("SELECT k, v FROM meta WHERE k IN ('head')").all()).results.map((r) => [r.k, r.v])));
@@ -216,7 +231,10 @@ export function visible(s, alias = "d") {
   return `(${alias}.confidential = 0${areas.length ? ` AND ${alias}.area NOT IN (${areas.join(", ")})` : ""})`;
 }
 
-export const COLUMNS = "d.path, d.sha, d.id, d.type, d.title, d.description, d.status, d.area, d.size, d.updated, d.problems, d.locked, d.created, d.copied";
+/** Is this note confidential, by itself or by its area? Only asked about notes this AI may see, so while they are open. */
+export const isClosed = (s, d) => !!d.confidential || s.areas.some((a) => a.confidential && a.name === d.area);
+
+export const COLUMNS = "d.path, d.sha, d.id, d.type, d.title, d.description, d.status, d.area, d.confidential, d.size, d.updated, d.problems, d.locked, d.created, d.copied, d.search_priority";
 
 /** Find one note by its path, id, title or other name. */
 export async function lookup(s, ref) {
@@ -242,20 +260,36 @@ export function filters(s, f) {
   if (f.type) is("d.type = ?", f.type);
   if (f.area) is("d.area = ?", f.area);
   if (f.status) is("d.status = ?", f.status);
+  if (f.search_priority) is("d.search_priority = ?", f.search_priority);
   if (f.changed_since) is("d.updated >= ?", dayStart(f.changed_since, s.meta.zone));
   if (f.locked) where.push("d.locked = 1");
   for (const t of f.tags ?? []) is("d.path IN (SELECT path FROM tags WHERE tag = ?)", t);
+  if (f.problems) {
+    const own = N.listed(s.areas);
+    const areas = own.length ? ` OR (d.area <> '' AND d.area NOT IN (${own.map((a) => `'${a.name.replaceAll("'", "''")}'`).join(", ")}))` : "";
+    where.push(`(d.problems <> '[]'${areas} OR d.path IN (SELECT l.src FROM links l WHERE l.stated = 1 AND NOT EXISTS (SELECT 1 FROM documents t WHERE t.path = l.dst)))`);
+  }
   return { where, args };
 }
+
+/** What a search leaves out, unless it is asked for. */
+export const ORIGINALS = (f) => (f.type ? "1" : "d.type <> 'original'");
+export const EXCLUDED = (f) => (f.search_priority ? "1" : "d.search_priority <> 'excluded'");
+
+/**
+ * How much a place in the results counts. Tried on a real library (December 2026): with 1.5 a main list came first for what
+ * it is about and stayed away from the top elsewhere, while with 2 it came second for a question that only shared a word.
+ */
+export const weight = (d) => (d.status === "deprecated" || d.search_priority === "lower" ? 0.4 : d.search_priority === "higher" ? 1.5 : 1);
 
 /** The best sections for some words, at most two from each note. */
 export async function search(s, f) {
   const words = queryWords(f.query);
   const { where, args } = filters(s, f);
-  if (!f.type) where.push("d.type <> 'original'");
+  where.push(ORIGINALS(f));
   const ask = (joiner) => s.db.prepare(`SELECT ${COLUMNS}, s.n, s.heading, bm25(words, 10, 5, 4, 1) AS score,
       snippet(words, 3, '', '', '…', 36) AS snip FROM words JOIN sections s ON s.id = words.rowid JOIN documents d ON d.path = s.path
-      WHERE words MATCH ? AND ${where.join(" AND ")} ORDER BY score LIMIT 60`)
+      WHERE words MATCH ? AND ${where.join(" AND ")} AND ${EXCLUDED(f)} ORDER BY score LIMIT 60`)
     .bind(words.map((w) => `"${w}"`).join(joiner), ...args);
   const named = s.db.prepare(`SELECT ${COLUMNS} FROM documents d WHERE d.path IN (SELECT path FROM names WHERE key = ?) AND ${where.join(" AND ")} LIMIT 3`)
     .bind(N.fold(f.query), ...args);
@@ -267,7 +301,7 @@ export async function search(s, f) {
   const found = new Map();
   const add = (r, why, score) => {
     const hit = found.get(r.path) ?? { ...r, score: 0, why, parts: [] };
-    hit.score = Math.max(hit.score, r.status === "deprecated" ? score * 0.4 : score);
+    hit.score = Math.max(hit.score, score * Math.min(1, weight(r))); // what comes higher is lifted once, at the end
     if (r.snip !== undefined && hit.parts.length < 2 && !hit.parts.some((p) => p.n === r.n)) hit.parts.push({ n: r.n, heading: r.heading, snip: r.snip });
     found.set(r.path, hit);
   };
@@ -280,11 +314,6 @@ export async function search(s, f) {
 /** Notes by their facts alone, newest change first. */
 export async function list(s, f, limit, skip = 0) {
   const { where, args } = filters(s, f);
-  if (f.problems) {
-    const own = N.listed(s.areas);
-    const areas = own.length ? ` OR (d.area <> '' AND d.area NOT IN (${own.map((a) => `'${a.name.replaceAll("'", "''")}'`).join(", ")}))` : "";
-    where.push(`(d.problems <> '[]'${areas} OR d.path IN (SELECT l.src FROM links l WHERE l.stated = 1 AND NOT EXISTS (SELECT 1 FROM documents t WHERE t.path = l.dst)))`);
-  }
   const { results } = await s.db.prepare(`SELECT ${COLUMNS}, count(*) OVER () AS total FROM documents d WHERE ${where.join(" AND ")}
     ORDER BY d.updated IS NULL, d.updated DESC, d.title, d.path LIMIT ? OFFSET ?`).bind(...args, limit, skip).all();
   return { notes: results, total: results[0]?.total ?? 0 };
@@ -311,12 +340,27 @@ export async function lostTextLinks(s) {
     WHERE l.stated = 0 AND ${visible(s)} AND NOT EXISTS (SELECT 1 FROM documents t WHERE t.path = l.dst)`).first()).n;
 }
 
+/** The titles of these files, as far as they are notes this AI may know about. */
+export const titlesOf = async (s, paths) => new Map((await s.db.prepare(`SELECT d.path, d.title FROM documents d WHERE d.path IN (SELECT value FROM json_each(?)) AND ${visible(s)}`)
+  .bind(JSON.stringify(paths)).all()).results.map((r) => [r.path, r]));
+
+/** Notes that name another note with its address but without a link, and what to write instead. Originals stay word for word. */
+export async function bareMentions(s) {
+  const { results } = await s.db.prepare(`SELECT d.path, d.title, s.text FROM sections s JOIN documents d ON d.path = s.path
+    WHERE s.text GLOB '*[^]](/*.md)*' AND d.type <> 'original' AND ${visible(s)} ORDER BY d.path, s.n LIMIT 300`).all();
+  const found = results.flatMap((r) => N.bareLinks(r.text).map((to) => ({ ...r, to })));
+  if (!found.length) return [];
+  const titles = await titlesOf(s, found.map((f) => f.to));
+  return found.filter((f) => titles.has(f.to)).map((f) => ({ path: f.path, title: f.title, fix: N.asLink(f.text, titles.get(f.to)) }));
+}
+
 /** Does a confidential note match too? Answers only yes or no, never which. */
 export async function hiddenMatch(s, f) {
   if (s.open) return false;
   const words = f.query ? queryWords(f.query) : [];
   const { where, args } = filters({ ...s, open: true }, f);
   where.push(`NOT ${visible(s)}`);
+  if (words.length) where.push(EXCLUDED(f));
   const sql = words.length
     ? `SELECT 1 FROM words JOIN sections s ON s.id = words.rowid JOIN documents d ON d.path = s.path WHERE words MATCH ? AND ${where.join(" AND ")} LIMIT 1`
     : `SELECT 1 FROM documents d WHERE ${where.join(" AND ")} LIMIT 1`;
@@ -353,7 +397,7 @@ export async function neighbours(s, paths, limit = 4) {
   const { results } = await s.db.prepare(`SELECT ${COLUMNS}, min(x.src) AS src, min(x.note) AS note, count(*) AS n FROM (
       SELECT dst AS path, src, note FROM links WHERE stated = 1 AND src IN (SELECT value FROM json_each(?1))
       UNION ALL SELECT src, dst, note FROM links WHERE stated = 1 AND dst IN (SELECT value FROM json_each(?1))) x
-    JOIN documents d ON d.path = x.path WHERE ${visible(s)} AND d.path NOT IN (SELECT value FROM json_each(?1)) AND d.status <> 'deprecated'
+    JOIN documents d ON d.path = x.path WHERE ${visible(s)} AND d.path NOT IN (SELECT value FROM json_each(?1)) AND d.status <> 'deprecated' AND d.search_priority <> 'excluded'
     GROUP BY d.path ORDER BY n DESC LIMIT ?2`).bind(JSON.stringify(paths), limit).all();
   return results;
 }
@@ -385,6 +429,15 @@ export async function overview(s) {
     s.db.prepare(`SELECT t.tag AS k, count(*) AS n FROM tags t JOIN documents d ON d.path = t.path WHERE ${see} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 40`),
   ])).map((r) => r.results);
   return { types, areas, tags };
+}
+
+/** Only the part of a note under one heading, or null when the name does not lead to exactly one. */
+export async function oneSection(s, path, name) {
+  const all = (await s.db.prepare("SELECT n, level, heading FROM sections WHERE path = ? ORDER BY n").bind(path).all()).results;
+  const want = N.fold(String(name).replace(/^#+\s*/, "")), at = all.findIndex((p) => p.heading && N.fold(p.heading) === want);
+  if (at < 0 || all.some((p, i) => i > at && N.fold(p.heading) === want)) return null;
+  const end = all.find((p, i) => i > at && p.level <= all[at].level);
+  return (await s.db.prepare("SELECT level, heading, text FROM sections WHERE path = ? AND n >= ? AND n < ? ORDER BY n").bind(path, all[at].n, end?.n ?? 1e9).all()).results;
 }
 
 export async function fullText(s, path) {

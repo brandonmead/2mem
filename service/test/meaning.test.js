@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MOST, closest, learn } from "../src/meaning.js";
+import { MOST, closest, learn, roughen } from "../src/meaning.js";
 import { callTool } from "../src/tools.js";
 import { note, service } from "./fakes.js";
 
@@ -91,12 +91,13 @@ test("only changed pieces are measured again, and deleted documents disappear", 
   assert.match(await call("find_docs", { query: "holiday" }), /Nothing found/);
 });
 
-test("a new document is told which documents it resembles, but never a hidden one", async () => {
-  const { call, study } = await setup();
+test("saving never waits for the model", async () => {
+  const { ai, call, study } = await setup();
   await study();
-  const add = (title, body) => call("create_doc", { docs: [{ type: "concept", title, description: `${body}.`, area: "home", body }] });
-  assert.match(await add("Camping", "A holiday idea"), /"Camping" resembles \[Summer\]\(\/decision\/summer\.md\)/);
-  assert.ok(!(await add("Clinic", "The medical centre")).includes("resembles"));
+  ai.asked.length = 0;
+  const text = await call("create_doc", { docs: [{ type: "concept", title: "Camping", description: "A holiday idea.", area: "home", body: "A holiday idea, like Summer." }] });
+  assert.match(text, /^Saved 1 new document:\n- \[Camping\]\(\/concept\/camping\.md\)\n\nThis is the first document from an AI[^\n]*$/);
+  assert.deepEqual(ai.asked, []);
 });
 
 test("a lot that is too large for the model is sent in smaller ones", async () => {
@@ -151,6 +152,87 @@ test("documents from before 2mem get the date GitHub knows, and a failure there 
   await study();
   const { when } = sv.hub.commits[0];
   assert.deepEqual(await dates(), [when, when, when]);
+});
+
+/** Many notes with numbers that differ a little, as from a real model. */
+async function many(n) {
+  const files = Object.fromEntries(Array.from({ length: n }, (_, i) => [`concept/n${i}.md`, note({ title: `Number ${i}`, body: `Text ${i}.` })]));
+  const sv = await service(files);
+  let seed = 7;
+  const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const base = Array.from({ length: 8 }, () => Array.from({ length: 256 }, next)), made = new Map();
+  const ai = { async run(_, { input }) {
+    return { data: input.map((t, index) => {
+      if (!made.has(t)) { const b = base[made.size % 8]; made.set(t, b.map((x) => x + next() * 0.9)); }
+      return { index, embedding: made.get(t) };
+    }) };
+  } };
+  const session = () => sv.session({ ai });
+  do await callTool(await session(), "find_docs", {}); while (JSON.parse((await session()).meta.progress).done < n);
+  while (await learn(await session()));
+  return { sv, session };
+}
+
+test("the quick first look changes nothing the person sees, and is made up for after an update", async () => {
+  const { sv, session } = await many(150);
+  const search = async () => Promise.all(Array.from({ length: 12 }, async (_, i) => (await closest(await session(), { query: `question ${i}` })).found.map((r) => r.path)));
+  const rough = async () => (await sv.db.prepare("SELECT path, rough FROM meanings ORDER BY path").all()).results.map((r) => r.rough);
+  const quick = await search(), were = await rough();
+  assert.ok(quick.flat().length > 20 && were.every(Boolean));
+  // As 1.1.1 leaves it: no rough copies, so every document gets the proper look.
+  sv.db.db.exec("UPDATE meanings SET rough = NULL; INSERT INTO meta VALUES ('roughen', 'yes')");
+  const proper = await search();
+  assert.deepEqual(quick.map((q) => q[0]), proper.map((q) => q[0]), "the best result is the same");
+  const shown = proper.flatMap((q, i) => q.map((p) => quick[i].includes(p)));
+  assert.ok(shown.filter(Boolean).length >= shown.length * 0.98, `${shown.filter((x) => !x).length} of ${shown.length} missing`);
+  const steps = [];
+  while ((await session()).meta.roughen) {
+    steps.push(await roughen(await session()));
+    assert.deepEqual((await search()).map((q) => q[0]), proper.map((q) => q[0]), "also halfway");
+  }
+  assert.deepEqual(steps, [40, 40, 40, 30]);
+  assert.deepEqual(await rough(), were, "the same as when they were learned");
+});
+
+test("one very long document does not make a search load everything, and the right place in it is found", async () => {
+  const { sv, session } = await many(150);
+  // As in a real library: one document holds more pieces than all the others together.
+  const rows = (await sv.db.prepare("SELECT path, marks, v FROM meanings ORDER BY path").all()).results;
+  const long = rows[7], all = rows.map((r) => r.v).join("");
+  sv.db.db.prepare("UPDATE meanings SET v = ?, marks = ?, rough = NULL WHERE path = ?")
+    .run(all + all, JSON.stringify(Array.from({ length: (all.length * 2) / 344 }, () => [0, "m"])), long.path);
+  sv.db.db.exec("INSERT INTO meta VALUES ('roughen', 'yes')");
+  while ((await session()).meta.roughen) await roughen(await session());
+  const loaded = async (look) => {
+    const s = await session(), batch = s.db.batch; let chars = 0;
+    const db = Object.assign(Object.create(Object.getPrototypeOf(s.db)), s.db, { batch: async (l) => { const r = await batch.call(s.db, l); for (const x of r) for (const y of x.results) chars += y.v?.length ?? 0; return r; } });
+    const { found } = await closest({ ...s, db }, { query: "question 3" }, { look });
+    return { chars, found: found.map((r) => [r.path, r.n]) };
+  };
+  const few = await loaded(40), full = await loaded(1e6);
+  assert.ok(few.found.length && few.chars <= 45 * 344 && full.chars > 400 * 344, `${few.chars} and ${full.chars}`);
+  assert.deepEqual(few.found[0], full.found[0]);
+});
+
+test("reading all documents again keeps what was learned, and search by meaning stays on", async () => {
+  const { sv, ai, call, study } = await setup({ ...FILES, ...Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`concept/n${i}.md`, note({ title: `Number ${i}`, body: `Pebbles ${i}.` })])) });
+  while ((await sv.session()).meta.learning !== "48") await call("find_docs", {});
+  await study();
+  ai.asked.length = 0;
+  // What the button does.
+  sv.db.db.exec("UPDATE documents SET sha = '', updated = NULL; DELETE FROM meta WHERE k IN ('head', 'settings_sha')");
+  sv.hub.push({ "decision/new-car.md": note({ type: "decision", title: "New estate", body: "We sold the vehicle." }) });
+  let steps = 0;
+  do {
+    assert.match(await call("find_docs", { query: "holiday" }), /Summer[\s\S]*close in meaning/, `step ${steps}`);
+    steps++;
+  } while (JSON.parse((await sv.session()).meta.progress).done < 48);
+  assert.ok(steps >= 3);
+  assert.equal((await sv.session()).meta.learning, "1", "only the one that changed");
+  ai.asked.length = 0;
+  assert.equal(await study(), 0);
+  assert.deepEqual(ai.asked.filter((t) => t.startsWith("title")).length, 1);
+  assert.match(await call("find_docs", { query: "holiday" }), /Summer/);
 });
 
 test("a very long document is measured in steps", async () => {

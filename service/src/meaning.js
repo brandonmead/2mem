@@ -1,7 +1,7 @@
 // Search by meaning, so "holiday" also finds a note that says "trip". Each piece of a note is turned
 // into 256 numbers by a model in the owner's own Cloudflare account, and kept in the owner's database.
 // Word search never depends on this: when the model is away or the day's allowance is used up, it is skipped.
-import { COLUMNS, filters, findDates } from "./map.js";
+import { COLUMNS, EXCLUDED, ORIGINALS, UNKNOWN, filters, findDates, weight } from "./map.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const SIZE = 256;
@@ -50,6 +50,58 @@ const WIDTH = (ROW / 3) * 4; // characters one entry takes when written down
 
 const lengthAt = (v, start) => v[start + SIZE] * 128 + v[start + SIZE + 1];
 
+// A rough copy of an entry: each of its numbers in four steps, 64 bytes instead of 258. It is quick to load and to
+// compare, and picks the pieces worth a proper look; the full numbers decide. Pieces, not whole notes: a few long notes
+// can hold most of a library. Tried on a real library of 5,800 pieces with 52 searches (December 2026): a look at the
+// best 200 kept every best result and 99% of all results shown, and loaded a tenth of what the best 64 notes did.
+const ROUGH = SIZE / 4, LOOK = 256, STEPS = [-3, -1, 1, 3];
+function roughOf(v) {
+  const n = v.length / ROW, out = new Int8Array(n * ROUGH);
+  for (let p = 0; p < n; p++) {
+    const from = p * ROW, edge = lengthAt(v, from) / Math.sqrt(SIZE);
+    for (let i = 0; i < SIZE; i++) {
+      const x = v[from + i];
+      out[p * ROUGH + (i >> 2)] |= (x < 0 ? (x < -edge ? 0 : 1) : (x > edge ? 3 : 2)) << ((i & 3) * 2);
+    }
+  }
+  return out;
+}
+const roughText = (text) => toText(roughOf(fromText(text)));
+
+/** Adds to `out` how alike each rough entry is to `q`. What every possible byte adds is worked out once for each search. */
+function roughly(q) {
+  const adds = new Float64Array(ROUGH * 256), squares = new Float64Array(256);
+  for (let b = 0; b < 256; b++) {
+    const four = [0, 2, 4, 6].map((at) => STEPS[(b >> at) & 3]);
+    squares[b] = four.reduce((n, x) => n + x * x, 0);
+    for (let k = 0; k < ROUGH; k++) adds[k * 256 + b] = four[0] * q[k * 4] + four[1] * q[k * 4 + 1] + four[2] * q[k * 4 + 2] + four[3] * q[k * 4 + 3];
+  }
+  return (r, out) => {
+    for (let at = 0; at < r.length; at += ROUGH) {
+      let dot = 0, sum = 0;
+      for (let k = 0; k < ROUGH; k++) { const b = r[at + k] & 255; dot += adds[k * 256 + b]; sum += squares[b]; }
+      out.push(dot / Math.sqrt(sum));
+    }
+  };
+}
+
+/** The pieces that look most alike, as [path, which piece]. */
+function likely(q, rows, look) {
+  const compare = roughly(q), scores = [], upto = [];
+  for (const r of rows) { compare(fromText(r.rough), scores); upto.push(scores.length); }
+  const edge = scores.length > look ? Float64Array.from(scores).sort()[scores.length - look] : -Infinity, out = [];
+  for (let r = 0, i = 0; r < rows.length; r++) for (const from = i; i < upto[r]; i++) if (scores[i] >= edge) out.push([rows[r].path, i - from]);
+  return out;
+}
+
+/** After an update: make the rough copies that are missing, from what is already known. Returns how many it made. */
+export async function roughen(s, limit = 40) {
+  const { results } = await s.db.prepare("SELECT path, v FROM meanings WHERE rough IS NULL LIMIT ?").bind(limit).all();
+  await s.db.batch([...results.map((r) => s.db.prepare("UPDATE meanings SET rough = ?3 WHERE path = ?1 AND v = ?2").bind(r.path, r.v, roughText(r.v))),
+    ...(results.length < limit ? [s.db.prepare("DELETE FROM meta WHERE k = 'roughen'")] : [])]);
+  return results.length;
+}
+
 /** A short name for a piece of text, to see whether it changed. */
 function mark(text) {
   let h = 0x811c9dc5, g = 0x9e3779b9;
@@ -67,7 +119,7 @@ export async function learn(s) {
   // The dates decide which notes are compared first, see MOST.
   try { await findDates(s); } catch (e) { console.warn("dates not found", String(e?.message ?? e).slice(0, 200)); }
   const { results: notes } = await db.prepare(`SELECT d.path, d.sha, d.title, m.marks, m.v, count(*) OVER () AS total FROM documents d
-    LEFT JOIN meanings m ON m.path = d.path WHERE m.sha IS NOT d.sha ORDER BY d.path LIMIT ?`).bind(STEP.notes).all();
+    LEFT JOIN meanings m ON m.path = d.path WHERE ${UNKNOWN} ORDER BY d.path LIMIT ?`).bind(STEP.notes).all();
   if (!notes.length) {
     if (s.meta.learning) { await db.prepare("DELETE FROM meta WHERE k = 'learning'").run(); delete s.meta.learning; }
     return 0;
@@ -103,9 +155,12 @@ export async function learn(s) {
   }
   const left = notes[0].total - done;
   // A note that was deleted in the meantime must not get an entry again.
-  await db.batch([...plans.map(({ d, entries, whole }) => db.prepare(`INSERT INTO meanings (path, sha, marks, v) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM documents WHERE path = ?1)
-    ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, marks = excluded.marks, v = excluded.v`)
-    .bind(d.path, whole ? d.sha : "", JSON.stringify(entries.map(([n, m]) => [n, m])), entries.map((e) => e[2]).join(""))),
+  await db.batch([...plans.map(({ d, entries, whole }) => {
+    const v = entries.map((e) => e[2]).join("");
+    return db.prepare(`INSERT INTO meanings (path, sha, marks, v, rough) SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM documents WHERE path = ?1)
+      ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, marks = excluded.marks, v = excluded.v, rough = excluded.rough`)
+      .bind(d.path, whole ? d.sha : "", JSON.stringify(entries.map(([n, m]) => [n, m])), v, roughText(v));
+  }),
   db.prepare("INSERT INTO meta (k, v) VALUES ('learning', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(String(left))]);
   s.meta.learning = String(left);
   return left;
@@ -115,44 +170,50 @@ export async function learn(s) {
  * The pieces closest in meaning to some words, best first. Empty when this cannot be done now.
  * `short` is set when not every note could be compared: how many were, how many were not, and how far back it went.
  */
-export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST } = {}) {
+export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST, look = LOOK } = {}) {
   if (!s.ai) return { found: [] };
   // While most notes have no entry yet, the few that do would come up for every search, so wait.
   const built = building(s);
   if (built && built.done * 2 < built.total) return { found: [], building: built };
   const { where, args } = filters(s, f);
-  if (!f.type) where.push("d.type <> 'original'");
-  let q, rows;
+  where.push(ORIGINALS(f), EXCLUDED(f));
+  let q, rows, full;
   try {
     [[q], { results: rows }] = await Promise.all([
       measure(s.ai, [`task: search result | query: ${f.query.slice(0, 1000)}`]),
-      s.db.prepare(`SELECT path, marks, v, updated, total FROM (SELECT m.path, m.marks, m.v, d.updated, count(*) OVER () AS total, sum(length(m.v)) OVER (ORDER BY d.updated IS NULL, d.updated DESC, d.path) AS upto
+      s.db.prepare(`SELECT path, rough, updated, total FROM (SELECT m.path, m.rough, d.updated, count(*) OVER () AS total, sum(length(m.v)) OVER (ORDER BY d.updated IS NULL, d.updated DESC, d.path) AS upto
         FROM meanings m JOIN documents d ON d.path = m.path WHERE ${where.join(" AND ")}) WHERE upto <= ?`).bind(...args, most * WIDTH).all(),
     ]);
+    // Right after an update some have no rough copy yet. Those all get the proper look, so nothing is missed.
+    const whole = rows.filter((r) => r.rough === null).map((r) => r.path);
+    full = (await s.db.batch([
+      s.db.prepare(`SELECT m.path, w.value ->> 1 AS piece, substr(m.v, (w.value ->> 1) * ${WIDTH} + 1, ${WIDTH}) AS v FROM json_each(?) w JOIN meanings m ON m.path = w.value ->> 0`)
+        .bind(JSON.stringify(likely(q, rows.filter((r) => r.rough), look))),
+      ...(whole.length ? [s.db.prepare("SELECT path, 0 AS piece, v FROM meanings WHERE path IN (SELECT value FROM json_each(?))").bind(JSON.stringify(whole))] : []),
+    ])).flatMap((r) => r.results);
   } catch (e) {
     console.warn("search by meaning is not available", String(e?.message ?? e).slice(0, 200));
     return { found: [] };
   }
   const left = rows.length ? rows[0].total - rows.length : 0;
   const short = left > 0 ? { compared: rows.length, left, since: rows.map((r) => r.updated).filter(Boolean).sort()[0] } : undefined;
-  const best = [];
-  for (const r of rows) {
+  const notes = new Map();
+  for (const r of full) {
     const v = fromText(r.v);
-    let at = -1, top = -Infinity;
-    for (let start = 0, i = 0; start < v.length; start += ROW, i++) {
+    for (let start = 0, i = r.piece; start < v.length; start += ROW, i++) {
       let dot = 0;
       for (let k = 0; k < SIZE; k++) dot += q[k] * v[start + k];
-      dot /= lengthAt(v, start);
-      if (dot > top) { top = dot; at = i; }
+      const alike = dot / lengthAt(v, start) / lengthAt(q, 0);
+      if (!(alike <= notes.get(r.path)?.alike)) notes.set(r.path, { path: r.path, at: i, alike });
     }
-    if (at >= 0) best.push({ path: r.path, marks: r.marks, at, alike: top / lengthAt(q, 0) });
   }
-  best.sort((a, b) => b.alike - a.alike);
+  const best = [...notes.values()].sort((a, b) => b.alike - a.alike);
   const near = best.slice(0, limit).filter((b) => b.alike >= Math.max(floor, best[0].alike - BEHIND_BEST));
   if (!near.length) return { found: [], short, building: built };
-  const wanted = near.map((b) => [b.path, JSON.parse(b.marks)[b.at][0]]);
+  // `marks` says which section each piece came from.
   const { results } = await s.db.prepare(`SELECT ${COLUMNS}, s.n, s.heading, substr(s.text, 1, 300) AS snip FROM json_each(?) w
-    JOIN documents d ON d.path = w.value ->> 0 JOIN sections s ON s.path = d.path AND s.n = w.value ->> 1`).bind(JSON.stringify(wanted)).all();
+    JOIN meanings m ON m.path = w.value ->> 0 JOIN documents d ON d.path = m.path
+    JOIN sections s ON s.path = d.path AND s.n = json_extract(m.marks, '$[' || (w.value ->> 1) || '][0]')`).bind(JSON.stringify(near.map((b) => [b.path, b.at]))).all();
   const order = new Map(near.map((b, i) => [b.path, i]));
   return { found: results.sort((a, b) => order.get(a.path) - order.get(b.path)), short, building: built };
 }
@@ -172,11 +233,12 @@ export function together(byWords, byMeaning, limit) {
   const all = new Map();
   byWords.forEach((h, i) => all.set(h.path, { ...h, score: (h.named ? 10 : 0) + (h.every ? 1 : 0.6) / (10 + i) }));
   byMeaning.forEach((r, i) => {
-    const score = (r.status === "deprecated" ? 0.4 : 1) / (10 + i), hit = all.get(r.path);
+    const score = Math.min(1, weight(r)) / (10 + i), hit = all.get(r.path);
     if (hit) { hit.score += score; hit.why += ", and is close in meaning"; } else {
       const { n, heading, snip, ...d } = r;
       all.set(r.path, { ...d, score, why: "is close in meaning", parts: [{ n, heading, snip: snip.replace(/^#+ .*\n+/, "") }] });
     }
   });
+  for (const h of all.values()) if (weight(h) > 1) { h.score *= weight(h); h.why += ", and has a higher search priority"; }
   return [...all.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }

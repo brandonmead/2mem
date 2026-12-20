@@ -2,27 +2,77 @@
 
 An empty memory is no help to anyone. Fifteen minutes now gives your AI something to work with tomorrow.
 
+Below are four ways to start. Choose the one that fits you: one is enough for today. Each time, your AI shows you a list first, and
+nothing is saved until you have chosen. Start small: five to ten good documents are worth more than a hundred that nobody checked.
+
+| Where you are now | Start with |
+|---|---|
+| An AI already knows a lot about me | [Bring over what your AI already knows](#bring-over-what-your-ai-already-knows) |
+| Good things are buried in old conversations | [Find what is worth keeping in old conversations](#find-what-is-worth-keeping-in-old-conversations) |
+| I have one big project or one long conversation | [Bring over one project](#bring-over-one-project) |
+| I have nothing to bring over | [Let your AI interview you](#let-your-ai-interview-you) |
+
 ## Bring over what your AI already knows
 
 The AI you have used the most has probably picked up a good deal about you. Ask it, in a new chat:
 
-> List what you remember about me: facts, preferences, and things I have decided. One line each. Mark anything you are
-> guessing. Leave out health, money, and what I told you about other people.
+> List what you remember about me: facts, preferences, ongoing projects, and things I have decided. One line each, grouped by
+> subject. Mark anything you are guessing, and anything that may be out of date. Leave out health, money, passwords, and what I
+> told you about other people. Do not save anything yet.
 
-Read the list before you keep any of it. Some lines will be out of date, and some you never said. Then, in an AI that
-is connected to 2mem, paste the lines you want and say:
+Read the list before you keep any of it. Some lines will be out of date, and some you never said. Then
+[save what you chose](#save-what-you-chose).
 
-> Save these to 2mem as a few documents, grouped by subject. Keep what I decided apart from what is only a preference. Show me the
-> list of documents when you are done.
+## Find what is worth keeping in old conversations
 
-## Tell it the things you keep explaining
+This also finds documents your AI once wrote for you, which you may never have saved anywhere.
 
-Pick a few, and say each one the way you would say it to a friend:
+> Look through our past conversations, as far back as you can, for things worth keeping: decisions and why I made them, plans,
+> documents you wrote for me, and instructions I keep repeating. Leave out health, money, passwords, and what I told you about other
+> people. Suggest up to 10 documents for my 2mem. For each, give a title, one sentence on what it would hold, and the conversation it
+> comes from. Tell me how far back you could look. Do not save anything yet.
 
-- What you are working on at home, and what is already settled.
+How far back an AI can look depends on the app and on your plan, and some cannot look back at all. Then open an old conversation
+yourself, and use the next one there.
+
+## Bring over one project
+
+Send this inside the project or the conversation itself:
+
+> Write one document that would let another AI continue this without asking me to explain it again: the goal, what is decided and
+> why, what is still open, and the facts and names that matter. Mark what I decided and what you only suggested. Show it to me first,
+> and do not save it yet.
+
+## Let your AI interview you
+
+Good when there is nothing to bring over. This one needs an AI that is connected to your 2mem:
+
+> Search my 2mem first. Then ask me up to 10 short questions, one at a time, about what I keep having to explain to AIs: my work, my
+> projects, my preferences, and recent decisions. At the end, suggest which documents to save, and wait for my yes.
+
+Would you rather just tell it? Pick a few of these, and say each one the way you would say it to a friend:
+
+- What you are working on, and what is already settled.
 - Sizes and measurements you look up again and again: the windows, the car's tires, the air filter.
 - A decision you made this year, and why. The reason is what you will have forgotten.
 - Who you call when something breaks.
+
+## Save what you chose
+
+Is the AI you just used connected to your 2mem? Then say which ones you want, and send this in the same chat. Is it another one? Then
+copy its answer into a chat with an AI that is connected, take out what you do not want, and send this along:
+
+> Save the ones I approved to my 2mem. Search first, and add to a document that already exists instead of making a second one. Mark
+> what I decided and what you only suggested. Then show me the list of what you saved.
+
+**Already have files of your own?** Markdown files can go into your documents repository as they are: see
+[bringing in many files at once](use.md#bringing-in-many-files-at-once). For a Word or PDF file, give it to your AI and ask it to
+save what matters as a document.
+
+## Remind your AI to use it
+
+Paste a short text once into your AI's own instructions, and it looks in your 2mem without being asked.
+[The text, and where it goes](instructions.md).
 
 ## Check that it worked
 

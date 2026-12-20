@@ -8,6 +8,7 @@ Nothing here can lose your documents: they are on GitHub, with their history. If
 | What you see | What to do |
 |---|---|
 | The Cloudflare button gives an error, or nothing happens | [Do that step by hand](setup-by-hand.md) |
+| "A repository with that name already exists", on Cloudflare's page | **Project name** has to be a new name, because Cloudflare makes a second repository for the program. Did you enter the name of your documents repository? Change it to `2mem`. Is `2mem` itself taken? Look in Cloudflare under **Workers & Pages** first. If `2mem` is there, it is already installed: open it and press **Visit**. If not, open your repository `2mem` on GitHub. If it holds your documents, or is empty because you made it for them in step 1, rename it to `my-docs` under **Settings**. If it is left over from an earlier try, rename it to `2mem-old`. Then start step 2 again |
 | Cloudflare says the build failed | Open your service in Cloudflare, then its latest build, and press **Retry**. If the message mentions **D1** or a missing permission, see below |
 | The `workers.dev` page does not open | A new address can take a few minutes. Try again |
 | "The setup took too long or was started in another browser" | Press **Try again**, and finish in the same browser |
@@ -28,6 +29,43 @@ at **API token**. Open that token, add the permission **D1: Edit**, save, and re
 | Search misses a document you can see on GitHub | Open your 2mem page, then **Help and troubleshooting**, and press **Read all documents again** |
 | "Your documents repository is public" | On GitHub, open the repository's **Settings**, scroll to the end, and change its visibility to private. Then press **Check again** on your 2mem page |
 | The AI does not look in your documents by itself | Say "look in 2mem". Check in the AI's settings that 2mem is switched on for that chat |
+
+## When 2mem found something
+
+After every update, 2mem compares all your documents with how they were before, and the first AI you use tells you the
+result. It also remembers every save until it has arrived. When something is wrong, your AI tells you, at most once an
+hour, and your 2mem page lists it until you press **I have seen this**.
+
+| What it says | What to do |
+|---|---|
+| "Gone since the update" | Somebody deleted it, or it got lost. If it should be there, tell your AI to restore it: the message says which version |
+| "Deleted, or given another file name, but not through 2mem" | Nothing, if you did it on GitHub yourself. If not, ask your AI to bring it back, and look at what else can change your repository |
+| "Still unfinished" | Ask your AI to send the rest of the text. If nothing is missing, ask it to set the status to draft |
+| "Not saved" | A save broke off and nothing of it arrived. Ask the same AI to do it again |
+| "Has the same id" or "the same title" | Both documents are fine, but links and searches can lead to the wrong one. Ask your AI to rename one, or to put them together. An id can only be changed on GitHub |
+| "Cannot be read by 2mem" | Open the document on GitHub and look at the lines at the top, between the two `---`. Its history shows what it was like before |
+| "2mem's own copy was not right" | Nothing. 2mem reads those documents again from GitHub |
+| "Cut off several times in a row" | Wait a day. If it says so again, [tell us](#asking-for-help) |
+
+## Going back to the version before
+
+An update never changes your documents, and everything 2mem adds for itself is left alone by older versions. So you can
+always go back:
+
+1. In Cloudflare, open **Workers & Pages**, then your 2mem, then **Deployments**.
+2. Next to the version from before the update, press the three dots and choose **Rollback**.
+3. Open your 2mem page. At the bottom it says which version is running.
+4. If searches look wrong, open **Help and troubleshooting** there and press **Read all documents again**.
+
+Your AIs stay connected. Please [tell us](#asking-for-help) why you went back, and do not press **Update 2mem** on GitHub
+until there is a newer version.
+
+**If a document itself is wrong,** you do not need to go back. Tell your AI: "restore this document to the version from
+before the update". Your 2mem page names the last save before it, under **The last update**.
+
+**If you know your way around Cloudflare's command line,** you can also put 2mem's database back to any minute of the last
+7 days (30 on a paid plan): `npx wrangler d1 time-travel restore`. This is rarely needed, because 2mem can make all of it
+again from GitHub except your sign-ins and connected AIs.
 
 ## Asking for help
 

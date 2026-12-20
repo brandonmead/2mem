@@ -1,23 +1,25 @@
 // Where every request arrives: an AI at /mcp, the sign-in of an AI, or the owner in a browser.
 import { AuthorizationError, CimdFetchError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import pkg from "../package.json" with { type: "json" };
+import { checkIsDue, checkRegularly, checkUpdate, keep, lookAtSaves, markSeen } from "./check.js";
 import { GitHub } from "./github.js";
+import { decline, openLinks, suggest } from "./hints.js";
 import { catchUp, setAsideNotes, strayAreas } from "./map.js";
 import { handleMcp } from "./mcp.js";
-import { learn } from "./meaning.js";
+import { learn, roughen } from "./meaning.js";
 import * as O from "./owner.js";
 import * as P from "./pages.js";
 import { answerAsk } from "./save.js";
 import { PROJECT } from "./starter.js";
-import { SignInStore, loadMeta, setMeta, sha256, sweep } from "./store.js";
+import { SignInStore, loadMeta, loadWith, setMeta, sha256, sweep } from "./store.js";
 import { zoneName } from "./time.js";
 
 const now = () => Math.floor(Date.now() / 1000);
 const read = (v) => (v ? JSON.parse(v) : undefined);
 
 /** Everything a request needs, from one read of the database. */
-async function load(env, request) {
-  const meta = await loadMeta(env.DB);
+async function load(env, request, known) {
+  const meta = known ?? await loadMeta(env.DB);
   const url = request && new URL(request.url);
   const state = { app: read(meta.app), repo: read(meta.repo), token: read(meta.token) };
   const api = env.GITHUB_API ?? "https://api.github.com";
@@ -41,10 +43,9 @@ export function isNewer(a, b) {
 const ai = {
   async fetch(request, env, ctx) {
     return handleMcp(request, async () => {
-      const c = await load(env, request);
-      if (!c.state.repo) return null;
-      const app = await env.DB.prepare("SELECT * FROM apps WHERE id = ?").bind(String(ctx.props?.app ?? "")).first();
-      if (!app) return null;
+      const { meta, row: app } = await loadWith(env.DB, env.DB.prepare("SELECT * FROM apps WHERE id = ?").bind(String(ctx.props?.app ?? "")));
+      const c = await load(env, request, meta);
+      if (!c.state.repo || !app) return null;
       const confidential = app.confidential === 1;
       return c.session({ id: app.id, name: app.name, confidential }, confidential && app.open_until > now());
     });
@@ -67,6 +68,8 @@ const pages = {
 async function route(c, env) {
   const { request, url, state } = c;
   const path = url.pathname, post = request.method === "POST";
+  // For a check from outside, because 2mem cannot say by itself that it is down. The database has answered by now.
+  if (path === "/ok" && request.method === "GET") return new Response("ok\n", { headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" } });
   if (post ? !O.ownForm(request, c.origin) : request.method !== "GET") return P.message("Not allowed", "This can only be done from your own 2mem page.", { status: 403 });
 
   if (!state.app) {
@@ -96,10 +99,13 @@ async function route(c, env) {
     await setMeta(c.db, "welcomed", "yes").run();
     return (await c.request.formData()).get("out") ? O.signOut(c) : O.redirect("/");
   }
+  if (path === "/seen" && post) { await markSeen(c.db, (await c.request.formData()).getAll("key").map(String).slice(0, 50)); return O.redirect("/"); }
+  if (path === "/no-link" && post) { const f = await c.request.formData(); await decline(c.db, String(f.get("src")), String(f.get("dst"))); return O.redirect("/"); }
   if (path === "/apps" && post) return changeApp(c, env);
   if (path === "/check" && post) { await O.checkRepository(c.db, c.session().gh); return O.redirect("/"); }
   if (path === "/rebuild" && post) {
-    await c.db.batch([c.db.prepare("UPDATE documents SET sha = '', updated = NULL"), c.db.prepare("DELETE FROM meanings"), setMeta(c.db, "head", null), setMeta(c.db, "settings_sha", null)]);
+    // What was learned stays: `learn` compares it with the text, and only asks the model about what is different.
+    await c.db.batch([c.db.prepare("UPDATE documents SET sha = '', updated = NULL"), setMeta(c.db, "head", null), setMeta(c.db, "settings_sha", null)]);
     return O.redirect("/");
   }
   return P.message("Not here", "There is nothing at this address.", { status: 404 });
@@ -115,7 +121,8 @@ async function home(c) {
   ])).map((r) => r.results);
   const s = c.session();
   return P.homePage({
-    aside: await setAsideNotes(c.db), stray: await strayAreas({ ...s, open: true }, true),
+    aside: await setAsideNotes(c.db), stray: await strayAreas({ ...s, open: true }, true), links: await openLinks({ ...s, open: true }, 50),
+    findings: read(c.meta.findings)?.items ?? [], upgrade: read(c.meta.upgrade), checked: read(c.meta.checked), every: c.meta.every || "daily",
     step: stepOf(c, apps.length), first: read(c.meta.first), asks, origin: c.origin, github: c.web, repo: c.state.repo, isPublic: s.isPublic, version: pkg.version, newer: s.newer, project: PROJECT, zone: c.meta.zone,
     apps: apps.map((a) => ({ ...a, open: a.confidential && a.open_until > now() })),
   });
@@ -280,10 +287,12 @@ export default {
     const n = Math.min((rest?.n ?? 0) + 1, 6);
     await setMeta(c.db, "rest", { n, until: now() + 60 * 2 ** n }).run();
     const s = c.session();
-    // Not both in one run, to stay within the computing time of one.
+    // One of these in each run, to stay within its computing time.
     let left = 0;
-    const jobs = [async () => { ({ left } = await catchUp(s)); }, () => left || learn(s)];
-    if (hourly) jobs.push(() => sweep(c.db));
+    const jobs = [async () => { ({ left } = await catchUp(s)); }, () => left || (updateToCheck(c.meta) ? checkUpdate(s) : hourly && checkIsDue(c.meta) ? checkRegularly(s) : c.meta.unsure ? lookAtSaves(s) : c.meta.roughen ? roughen(s) : c.meta.suggest && !(Number(s.meta.learning) > 0) ? suggest(s) : learn(s))];
+    if (hourly) jobs.push(() => sweep(c.db), () => lookAtSaves(s));
+    // It ended in the middle many times in a row, so something is too heavy for it. It goes on trying, but the owner should know.
+    if (rest?.n >= STUCK) jobs.unshift(() => keep(c.db, [{ key: `stuck ${at.toISOString().slice(0, 10)}`, text: "2mem's work in the background was cut off several times in a row, most likely because it used more computing time than Cloudflare's free plan allows. Documents and saves are not affected, but searches may miss what is new. If this does not pass within a day, report it: the help page says how." }]));
     if (hourly && at.getUTCHours() % 6 === 0) jobs.unshift(() => O.checkRepository(c.db, s.gh), () => lookForNewVersion(c));
     for (const job of jobs) try { await job(); } catch (e) { console.warn("scheduled work", String(e?.message ?? e)); }
     await setMeta(c.db, "rest", null).run();
@@ -296,10 +305,13 @@ function fromAnAi(request) {
   return (request.method === "POST" && type.includes("application/json")) || (request.method === "GET" && accept.includes("text/event-stream") && !accept.includes("text/html"));
 }
 
-/** Still reading notes from GitHub, or still learning their meaning. */
+const STUCK = 5;
+const updateToCheck = (meta) => !!meta.upgrade && JSON.parse(meta.upgrade).state === "waiting";
+
+/** Still reading notes from GitHub, learning their meaning, looking for possible links, or checking something. */
 function behind(meta) {
   const { done = 0, total = 0 } = JSON.parse(meta.progress ?? "{}");
-  return done < total || Number(meta.learning) > 0;
+  return done < total || Number(meta.learning) > 0 || !!meta.roughen || !!meta.suggest || !!meta.unsure || updateToCheck(meta);
 }
 
 async function lookForNewVersion(c) {

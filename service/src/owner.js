@@ -150,9 +150,9 @@ export async function afterChoose(ctx, { confirmed = false } = {}) {
 
   // A different repository means a different map.
   const same = ctx.state.repo?.id === repo.id;
-  const clean = same ? [] : ["documents", "tags", "names", "links", "sections", "meanings"].map((t) => ctx.db.prepare(`DELETE FROM ${t}`));
+  const clean = same ? [] : ["documents", "tags", "names", "links", "sections", "meanings", "hints", "possible", "baseline", "saves"].map((t) => ctx.db.prepare(`DELETE FROM ${t}`));
   const closed = keepClosed(parseSettings(STARTER[SETTINGS_PATH]).areas, []);
-  await ctx.db.batch([...clean, ...(same ? [] : [...["head", "settings_sha", "progress", "first"].map((k) => setMeta(ctx.db, k, null)), setMeta(ctx.db, "areas", bare && !known ? closed : null)]),
+  await ctx.db.batch([...clean, ...(same ? [] : [...["head", "settings_sha", "progress", "first", "hints", "findings", "news", "upgrade", "checked", "every"].map((k) => setMeta(ctx.db, k, null)), setMeta(ctx.db, "areas", bare && !known ? closed : null)]),
     setMeta(ctx.db, "repo", repo), setMeta(ctx.db, "token", gh.state.token ?? null), setMeta(ctx.db, "public", null)]);
   return go("/");
 }
