@@ -135,7 +135,7 @@ export async function callTool(s, name, args = {}) {
       if (args.include_confidential && !s.open) return await askToOpen(s);
       const stale = await refresh(s);
       const out = name === "find_docs" ? await find(s, args) : await read(s, args);
-      return { text: [s.isPublic && `Tell the person now: their documents repository is public, so anyone can read it. ${s.origin} explains how to make it private.`, await findings(s), await outsideNotice(s), await suggestions(s), out, stale, updateNotice(s)].filter(Boolean).join("\n\n") };
+      return { text: [s.isPublic && `Tell the person now: their documents repository is public, so anyone can read it. ${s.origin} explains how to make it private.`, await findings(s), await outsideNotice(s), await suggestions(s), out, stale, s.meta.waiting && "Changes that were sent while 2mem was paused are being saved now, one a minute. Until that is done, a document can be missing or older here.", updateNotice(s)].filter(Boolean).join("\n\n") };
     }
     if (TOOLS.some((t) => t.name === name)) {
       const { text: done, ask, error } = await runChange(s, name, args);

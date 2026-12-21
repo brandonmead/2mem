@@ -13,19 +13,40 @@ export function until(at = Date.now()) {
 
 const WHY = "Cloudflare's free plan allows a certain amount of database use a day, for everything in the account together, and today's is used up.";
 
-/** For the AI. `begun`: the tool had started, so a save may have arrived on GitHub before the database stopped answering. */
-export const tellAi = (begun) => `NOT CONFIRMED. 2mem is paused for today. ${WHY} It works again by itself ${until()}. ${begun
-  ? "If this was a change, it is not certain that it went through: look with read_doc then, before you try it again."
-  : "Nothing was read, saved or changed."} Trying again before then does not help. The documents are safe in their GitHub repository.
+const paused = () => `2mem is paused for today. ${WHY} It works again by itself ${until()}.`;
+const TELL = "Tell the person now, every time this happens, with the time in their own time zone.";
+const CHANGES = "Changes can still be sent with the usual tools: 2mem sets them aside and saves them by itself after that.";
+const few = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
-Tell the person now, every time this happens, with the time in their own time zone. If this was a change, 2mem does not remember it: name each document that is not saved, keep its full text here in this chat, and not in a file or another app. Offer to save it after that time: by yourself if you can set a reminder or a scheduled task for this chat, otherwise when the person comes back here and says "save it now".`;
+/** For the AI: what became of its call. */
+export const tellPaused = {
+  /** It wanted to read. `all` and `own` count the changes that wait: from every AI, and from this connection. */
+  read: ({ all, own }) => `NOTHING WAS READ. ${paused()} Trying again before then does not help. The documents are safe in their GitHub repository.\n\n${TELL} ${CHANGES}${all ? ` ${few(all, "change")} ${all === 1 ? "waits" : "wait"} already${own ? `, ${own === all ? (all === 1 ? "sent" : "all sent") : `${own} of them sent`} through this connection` : ""}.` : ""}`,
 
-export const usedUpPage = () => message("2mem is paused for today", `${WHY} 2mem works again by itself ${until()}. Your documents are safe in your GitHub repository. What an AI tries to save before then is not saved.`, { status: 503 });
+  waits: (title, again) => `WAITING, NOT SAVED YET: "${title}". ${paused()} This change ${again ? "was set aside before, and is still" : "is"} set aside in the person's own Cloudflare account. 2mem saves it by itself after that, in the order in which changes were sent, and with the usual checks.
 
-/** The answer to a request that 2mem could not even begin. `answerAi` answers an AI without looking anything up. */
+${TELL} Say that it waits and is not saved yet. Do not send it again, set a reminder for it, or keep a copy somewhere else.
+
+- If a check refuses it then, its text stays on their 2mem page, and the next AI they use tells them.
+- More can be sent now, also the next parts of a long text: append to the same title, without a version.
+- Nothing can be searched or read until then, so write down what you are not sure about instead of guessing what a document says.`,
+
+  refused: (why) => `NOT SAVED, and not set aside. ${why.replace(/^Nothing was (?:saved|changed)\. /, "")}\n\nPut this right and send it again. ${paused()} ${CHANGES} Tell the person that.`,
+
+  /** It could not be set aside either, or 2mem cannot tell who is asking. */
+  lost: (change) => (change ? `NOT SAVED. ${paused()} This change could not be set aside either, so 2mem does not remember it. Nothing was changed, and trying again now does not help.
+
+${TELL} Name each document that is not saved, and keep its full text here in this chat, not in a file or another app. Offer to save it after that time: by yourself if you can set a reminder or a scheduled task for this chat, otherwise when the person comes back here and says "save it now".`
+    : `NOTHING WAS READ. ${paused()} Trying again before then does not help. The documents are safe in their GitHub repository.\n\n${TELL}`),
+
+  saved: (title) => `SAVED: "${title}". It is in the person's GitHub repository. Do not send it again. Right after that, the daily allowance ran out: ${paused()} Until then nothing can be searched or read. ${TELL}`,
+};
+
+export const usedUpPage = () => message("2mem is paused for today", `${WHY} 2mem works again by itself ${until()}. Your documents are safe in your GitHub repository. Changes that your AIs send before then are set aside, and saved after that.`, { status: 503 });
+
+/** The answer to a request that 2mem could not even begin. `answerAi` answers an AI without the database. */
 export function sayUsedUp(request, answerAi) {
   const path = new URL(request.url).pathname;
-  // The AI's sign-in cannot be checked now. It hears how 2mem works, which is no secret, and why nothing else does.
   if (path === "/mcp" && request.method === "POST" && !request.bodyUsed && /^Bearer ./i.test(request.headers.get("authorization") ?? "")) return answerAi(request);
   if (path === "/mcp" || path === "/token" || path.startsWith("/oauth/")) return Response.json({ error: "temporarily_unavailable", error_description: `${WHY} It works again ${until()}.` }, { status: 503 });
   return usedUpPage();

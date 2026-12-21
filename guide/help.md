@@ -9,14 +9,20 @@ Nothing here can lose your documents: they are on GitHub, with their history. If
 |---|---|
 | The Cloudflare button gives an error, or nothing happens | [Do that step by hand](setup-by-hand.md) |
 | "A repository with that name already exists", on Cloudflare's page | **Project name** has to be a new name, because Cloudflare makes a second repository for the program. Did you enter the name of your documents repository? Change it to `2mem`. Is `2mem` itself taken? Look in Cloudflare under **Workers & Pages** first. If `2mem` is there, it is already installed: open it and press **Visit**. If not, open your repository `2mem` on GitHub. If it holds your documents, or is empty because you made it for them in step 1, rename it to `my-docs` under **Settings**. If it is left over from an earlier try, rename it to `2mem-old`. Then start step 2 again |
-| Cloudflare says the build failed | Open your service in Cloudflare, then its latest build, and press **Retry**. If the message mentions **D1** or a missing permission, see below |
+| Cloudflare says the build failed | Open your service in Cloudflare, then its latest build, and press **Retry**. If the message mentions **D1**, **KV** or a missing permission, see below |
 | The `workers.dev` page does not open | A new address can take a few minutes. Try again |
 | "The setup took too long or was started in another browser" | Press **Try again**, and finish in the same browser |
 | "2mem cannot see a repository yet" | On GitHub's page, choose **Only select repositories**, pick your documents, and press the green button |
 | "This is not your 2mem" | You are signed in to GitHub with another account. Sign out there, sign in with the right one, and try again |
 
 **The build may not create the database.** In Cloudflare, open your service, then **Settings** and **Builds**, and look
-at **API token**. Open that token, add the permission **D1: Edit**, save, and retry the build.
+at **API token**. Open that token, add the permissions **D1: Edit** and **Workers KV Storage: Edit**, save, and retry the
+build.
+
+**"A KV namespace with this title already exists".** This can happen when you went back to an older version and then updated
+again. In Cloudflare, open **Storage & databases**, then **Workers KV**. Look into `2mem-waiting`: anything there whose name
+begins with `change:` is a change that still waits to be saved, so [ask for help](#asking-for-help) first. Otherwise delete
+`2mem-waiting`, and retry the build. Your documents are not in there.
 
 ## Later
 
@@ -25,13 +31,27 @@ at **API token**. Open that token, add the permission **D1: Edit**, save, and re
 | Your AI says it cannot reach 2mem, or asks you to connect again | In the AI's settings, disconnect 2mem and connect it again |
 | "GitHub no longer lets this service reach the documents" | Open your 2mem page, then **Help and troubleshooting**, and follow the link to choose your documents repository again |
 | "GitHub asks us to slow down" | Wait a few minutes |
-| "2mem is paused for today" | Cloudflare's free plan allows a certain amount of database use a day, for everything in your Cloudflare account together, and it is used up. 2mem works again by itself after midnight UTC, and the message says how long that takes. Your documents are safe on GitHub. Ask your AI to save again what it could not save. If it happens more than once, see what else in your Cloudflare account uses a database, and [tell us](#asking-for-help) |
+| "2mem is paused for today" | Cloudflare's free plan allows a certain amount of database use a day, for everything in your Cloudflare account together, and it is used up. 2mem works again by itself after midnight UTC, and the message says how long that takes. Your documents are safe on GitHub. Until then nothing can be searched or read, but [changes wait and are saved afterwards](#when-2mem-is-paused-for-the-day). If it happens more than once, see what else in your Cloudflare account uses a database, and [tell us](#asking-for-help) |
 | "2mem does not answer", or a Cloudflare page that says **Error 1102** | Cloudflare's free plan allows a small amount of computing time, and 2mem used more, most likely while reading many documents. Close your 2mem page, and try again in an hour. Nothing is lost, and 2mem goes on by itself |
 | Search misses a document you can see on GitHub | Ask your AI "which documents are excluded from search?". If it is not one of those, open your 2mem page, then **Help and troubleshooting**, and press **Read all documents again** |
 | The document you want is not the first result, or another one keeps getting in its way | Ask your AI to add the words you use as other names of the document, or [change what comes first](use.md#what-comes-first-in-a-search) |
 | "Search by meaning covers 99 of 100 documents so far" | Nothing. A document you just saved is found by its words at once, and by its meaning about a minute later |
 | "Your documents repository is public" | On GitHub, open the repository's **Settings**, scroll to the end, and change its visibility to private. Then press **Check again** on your 2mem page |
 | The AI does not look in your documents by itself | Say "look in 2mem". Check in the AI's settings that 2mem is switched on for that chat |
+
+## When 2mem is paused for the day
+
+Cloudflare's free daily allowance is new at midnight UTC. Until then your AIs can still send changes. 2mem sets them aside in
+your own Cloudflare account, and your AI says **"waiting, not saved yet"**.
+
+- **Afterwards 2mem saves them by itself,** one a minute, in the order in which they were sent. It does not matter which AI, app
+  or chat they came from, or whether that chat is still open. The next AI you use tells you when all of them are saved.
+- **The same checks apply.** What needs your yes waits for it on your 2mem page, for 24 hours.
+- **Two new documents with the same name** are both kept. The second one gets the date and time in its name, and your AI tells you.
+- **If a change no longer fits,** for example because another AI changed the same sentence first, it is not saved. Your 2mem page
+  keeps its text under **Could not be saved**, until you throw it away.
+
+An AI that says "not saved" instead of "waiting" could not set it aside. Then keep that chat, and ask it again the next day.
 
 ## When 2mem found something
 
@@ -44,7 +64,8 @@ hour, and your 2mem page lists it until you press **I have seen this**.
 | "Gone since the update" | Somebody deleted it, or it got lost. If it should be there, tell your AI to restore it: the message says which version |
 | "Deleted, or given another file name, but not through 2mem" | Nothing, if you did it on GitHub yourself. If not, ask your AI to bring it back, and look at what else can change your repository |
 | "Still unfinished" | Ask your AI to send the rest of the text. If nothing is missing, ask it to set the status to draft |
-| "Not saved" | A save broke off and nothing of it arrived. Ask the same AI to do it again |
+| "Not saved" | A save broke off and nothing of it arrived. Ask the same AI to do it again. If it was sent while 2mem was paused, its text is on your 2mem page, under **Could not be saved** |
+| "Saved under another name" | Two documents had the same name. Ask your AI to put them together, or to give one a name of its own |
 | "Has the same id" or "the same title" | Both documents are fine, but links and searches can lead to the wrong one. Ask your AI to rename one, or to put them together. An id can only be changed on GitHub |
 | "Cannot be read by 2mem" | Open the document on GitHub and look at the lines at the top, between the two `---`. Its history shows what it was like before |
 | "2mem's own copy was not right" | Nothing. 2mem reads those documents again from GitHub |

@@ -1,7 +1,7 @@
 import { bindings, defineConfig, triggers } from "cf/config";
 import * as entrypoint from "./src/index.js" with { type: "cf-worker" };
 
-// Cloudflare creates the database by itself the first time this is deployed.
+// Cloudflare creates the database, and the storage for what has to wait, by itself the first time this is deployed.
 export default defineConfig(({ mode }) => ({
   worker: {
     name: "2mem",
@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => ({
     compatibilityFlags: ["global_fetch_strictly_public"],
     env: {
       DB: bindings.d1(),
+      // Changes sent while the database's free daily allowance is used up. This one has an allowance of its own.
+      WAITING: bindings.kv(),
       // Search by meaning, within the free daily allowance. The tests run without it.
       AI: mode !== "test" && bindings.ai(),
       // Only the tests talk to a stand-in for GitHub.

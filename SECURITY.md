@@ -41,6 +41,12 @@ what passes through it to train AI models.
 Anyone who can sign in to your Cloudflare account, or has a Cloudflare key that can read databases, can read it. 2mem has
 no lock of its own on it. If you delete it, your documents on GitHub stay, but you set up the connections again.
 
+A second, small storage in the same account (Workers KV, `2mem-waiting`) is for days when the database's free allowance is used
+up. It holds the changes your AIs send on such a day, with their full text, confidential ones included, until 2mem moves them
+to the database and saves them. A change that could not be saved stays in the database until you throw it away on your 2mem
+page. The second storage also holds copies of the sign-in records of your AIs, so that only an AI you connected can leave
+something there. Those copies cannot be used to sign in.
+
 ## How it is protected
 
 - Only the GitHub account that set it up can sign in. 2mem has no password of its own.

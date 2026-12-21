@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { tellAi, until, usedUp } from "../src/limit.js";
+import { tellPaused, until, usedUp } from "../src/limit.js";
 import { FakeD1, note, service } from "./fakes.js";
 import { callTool } from "../src/tools.js";
 import { handleMcp } from "../src/mcp.js";
@@ -39,7 +39,7 @@ for (const started of [false, true]) test(`every door says what is going on, ${s
   }
   const { id, result } = await (await rpc("tools/call", { name: "create_doc", arguments: { docs: [] } })).json();
   assert.ok(id === 7 && result.isError);
-  assert.match(result.content[0].text, /^NOT CONFIRMED\. 2mem is paused for today[\s\S]*midnight UTC[\s\S]*Nothing was read, saved or changed[\s\S]*every time this happens[\s\S]*name each document that is not saved/);
+  assert.match(result.content[0].text, /^NOT SAVED\. 2mem is paused for today[\s\S]*midnight UTC[\s\S]*Nothing was changed[\s\S]*every time this happens[\s\S]*Name each document that is not saved/);
   assert.ok((await (await rpc("initialize", {})).json()).result.instructions, "a chat that begins now still gets the tools, and so the reason");
   assert.equal((await rpc("tools/call", { name: "find_docs", arguments: {} }, {})).status, started ? 401 : 503, "nobody without a sign-in gets an answer");
   const token = await ask("/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "grant_type=refresh_token&refresh_token=a:b:c&client_id=x" });
@@ -54,11 +54,10 @@ test("other failures are not called a limit", async () => {
   assert.ok(!(await r.text()).includes("paused for today"));
 });
 
-test("a save that was cut off in the middle is not called lost, nor saved", async () => {
+test("reading that was cut off in the middle", async () => {
   const sv = await service({ "concept/shed.md": note({ title: "Shed", body: "Blue." }) });
   const request = new Request("https://my.example.com/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_doc", arguments: { doc: "Shed" } } }) });
   const { result } = await (await handleMcp(request, async () => { const s = await sv.session(); s.db = { prepare() { throw LIMIT; }, batch() { throw LIMIT; } }; return s; })).json();
-  assert.equal(result.content[0].text, tellAi(true));
-  assert.match(tellAi(true), /not certain that it went through/);
+  assert.equal(result.content[0].text, tellPaused.lost(false));
   assert.ok((await callTool(await sv.session(), "read_doc", { doc: "Shed" })).text.includes("Blue."));
 });

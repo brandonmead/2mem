@@ -1,5 +1,6 @@
 // Finding problems right away: a comparison after every update, saves that never arrived, and telling the owner about
 // both, in the next answer of any AI and on their own page, until they have seen it.
+import { usedUp } from "./limit.js";
 import { ASIDE, forget, visible } from "./map.js";
 import { OFTEN, confidentialNow, isNotePath } from "./note.js";
 import { refreshBaseline, setMeta } from "./store.js";
@@ -10,6 +11,8 @@ const FEW = 10; // named one by one; the rest is counted
 const MOST = 50; // findings kept at once
 const AGAIN = 3600; // an AI hears the same findings at most once an hour
 const TRIES = 3;
+/** A try that stopped only because the daily allowance ran out does not count: put the count back, when writing still works. */
+const notCounted = (work, back) => work.catch(async (e) => { if (usedUp(e)) await back.run().catch(() => {}); throw e; });
 const PATIENCE = 43_200; // half a day for the rest of a long text to arrive
 
 /**
@@ -82,10 +85,15 @@ export function saveArrived(s) {
   return work;
 }
 
+/** A change in a few words, from nothing but the request. */
+export function nameOf(tool, args) {
+  const list = (args.changes ?? args.docs ?? args.notes ?? [args]).map((x) => x?.title ?? x?.doc ?? x?.note).filter((t) => typeof t === "string");
+  return `${{ c: "Create", u: "Update", d: "Delete" }[tool[0]]} ${list.join(", ")}`.slice(0, 400);
+}
+
 /** A save that broke off with an error. When it did not even get as far as GitHub, only the request says what it was. */
 export async function saveFailed(s, tool, args) {
-  const list = (args.changes ?? args.docs ?? args.notes ?? [args]).map((x) => x?.title ?? x?.doc ?? x?.note).filter((t) => typeof t === "string");
-  const title = `${{ c: "Create", u: "Update", d: "Delete" }[tool[0]]} ${list.join(", ")}`.slice(0, 400);
+  const title = nameOf(tool, args);
   try {
     await s.db.batch([s.db.prepare("INSERT INTO saves (print, app, title, paths, closed, at) VALUES (?, ?, ?, '[]', 1, ?) ON CONFLICT (print) DO NOTHING").bind(s.print, s.app.name ?? "", title, now()), setMeta(s.db, "unsure", "yes")]);
   } catch (e) { console.warn("failed save not written down", String(e?.message ?? e)); }
@@ -176,7 +184,7 @@ export async function checkUpdate(s) {
     return finish(`${title} The check afterwards could not be finished.`);
   }
   await setMeta(db, "upgrade", { ...u, tries: (u.tries ?? 0) + 1 }).run();
-  const c = await compare(s);
+  const c = await notCounted(compare(s), setMeta(db, "upgrade", u));
   if (!c) return null;
 
   await keep(db, [...some(c.lost, (r) => ({ key: `lost ${u.at} ${r.path}`, closed: !!r.closed, text: `Gone since the update to ${u.to}: ${named(r)}. If nobody deleted it, ask your AI to restore ${u.head ? `version ${u.head.slice(0, 10)} of /${r.path}` : "it"}.` })), ...wrong(c)], WRONG);
@@ -206,7 +214,7 @@ export async function checkRegularly(s) {
     return done("It could not be finished.");
   }
   await setMeta(db, "checked", { ...was, tries: (was.tries ?? 0) + 1 }).run();
-  const c = await compare(s);
+  const c = await notCounted(compare(s), setMeta(db, "checked", was));
   if (!c) return setMeta(db, "checked", was).run();
   const copy = repaired(c), found = about(c, c.lost);
   // What was deleted or renamed through 2mem is no longer in the list it compares with, see `letGo` in save.js.

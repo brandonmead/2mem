@@ -127,6 +127,21 @@ test("a check that is cut off every time says so, instead of trying for ever", a
   assert.match((await texts(sv)).join(), /could not be finished, so nobody knows yet/);
 });
 
+test("a check stopped by the used-up daily allowance is not counted, and runs fully the next day", async () => {
+  const { sv } = await updated();
+  const LIMIT = new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit.");
+  for (let i = 0; i < 5; i++) {
+    const s = await sv.session();
+    s.gh.tree = async () => { throw LIMIT; };
+    await assert.rejects(checkUpdate(s), LIMIT);
+  }
+  assert.equal(JSON.parse((await sv.session()).meta.upgrade).tries ?? 0, 0);
+  await checkUpdate(await sv.session());
+  assert.equal(JSON.parse((await sv.session()).meta.upgrade).state, "done");
+  assert.ok(!(await texts(sv)).join().includes("could not be finished"));
+  assert.match(await call(sv, "find_docs"), /found all 3 documents in place/);
+});
+
 test("an update in the middle of reading everything again still notices what is gone", async () => {
   const { sv, run } = await updated((x) => x.hub.push({ "concept/garden.md": null }, "gone", "2mem-test[bot]"), { before: "UPDATE documents SET sha = '' WHERE path <> 'record/clinic.md'; DELETE FROM meta WHERE k = 'head'" });
   await run();

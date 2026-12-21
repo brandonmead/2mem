@@ -42,6 +42,20 @@ export class FakeD1 {
   }
 }
 
+/** Cloudflare KV. `slow`: what was taken out can still be seen, as happens for a minute. `full`: its own allowance is used up. */
+export class FakeKV {
+  all = new Map(); calls = 0; slow = false; full = false;
+  async get(k, type) { const v = this.all.get(k)?.value ?? null; return v && (type === "json" || type?.type === "json") ? JSON.parse(v) : v; }
+  async put(k, value, { metadata, expirationTtl } = {}) {
+    if (this.full) throw new Error("KV put() limit exceeded for the day.");
+    if (typeof value !== "string" || !(expirationTtl >= 60) || Buffer.byteLength(k) > 512) throw new Error("KV would refuse this");
+    this.all.set(k, { value, metadata });
+  }
+  async delete(k) { if (!this.slow) this.all.delete(k); }
+  async list({ prefix = "" } = {}) { this.calls++; return { keys: this.of(prefix).map(([name, { metadata }]) => ({ name, metadata })), list_complete: true }; }
+  of(prefix) { return [...this.all].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)); }
+}
+
 const sha = (s) => createHash("sha1").update(s).digest("hex");
 const blob = (text) => sha(Buffer.concat([Buffer.from(`blob ${Buffer.byteLength(text)}\0`), Buffer.from(text)]));
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });

@@ -16,6 +16,8 @@ export class NeedsOwner extends Error {
 
 const TRIES = 3;
 const refuse = (text) => { throw new N.Refusal(text); };
+/** Nothing is wrong with the change; it only came at the wrong moment. */
+const notNow = (text) => { throw Object.assign(new N.Refusal(text), { later: true }); };
 const pathOf = (p) => String(p).trim().replace(/^\/+/, "");
 
 /**
@@ -26,7 +28,7 @@ async function save(s, plan, approved) {
   if (s.isPublic) refuse(`Nothing was saved. The documents repository has become public, so anyone can read it. The person should make it private again; their 2mem page explains how: ${s.origin}`);
   for (let attempt = 1; ; attempt++) {
     const { head, left } = await M.catchUp(s);
-    if (left) refuse(`2mem is still reading ${left} changed document${left > 1 ? "s" : ""} from GitHub. Nothing was saved. Try again in a minute.`);
+    if (left) notNow(`2mem is still reading ${left} changed document${left > 1 ? "s" : ""} from GitHub. Nothing was saved. Try again in a minute.`);
     const p = await plan(head);
     const write = p.write.filter((w) => w.text !== w.before);
     if (!write.length && !p.remove.length) return p.reply(null);
@@ -41,16 +43,18 @@ async function save(s, plan, approved) {
     try {
       const title = p.title.slice(0, 400);
       [commit] = await Promise.all([s.gh.commit({
-        head, title, detail: [p.detail, `AI: ${s.app.name}`].filter(Boolean).join("\n\n"),
+        head, title, detail: [p.detail, waited(s), `AI: ${s.app.name}`].filter(Boolean).join("\n\n"),
         write, remove: p.remove.map((r) => r.path),
       }), noteSave(s, title, [...write.filter((w) => !w.linkOnly), ...p.remove])]);
     } catch (e) {
       if (e instanceof MovedOn) {
         if (attempt < TRIES) continue;
-        refuse("The documents are being changed by someone else right now. Nothing was saved. Try again in a minute.");
+        notNow("The documents are being changed by someone else right now. Nothing was saved. Try again in a minute.");
       }
       throw e;
     }
+    // Whatever goes wrong from here on, the change itself is saved.
+    s.committed = p.title;
     // After a rename that touched very many notes, the next requests bring the map up to date in steps.
     if (write.length <= 20 && write.reduce((n, w) => n + w.text.length, 0) <= 250_000 + N.MAX_NEW_TEXT || !p.renamed) await mapSaved(s, head, commit, write, p);
     else await s.db.batch(letGo(s.db, p)).catch((e) => console.warn("removal not written down", String(e?.message ?? e)));
@@ -150,31 +154,40 @@ function askAboutNames(s, taken) {
       "- Save it under another name. They choose the name.",
       `- Save it now as "${datedTitle(t.title, s.meta.zone)}". The existing document stays as it is.`].filter(Boolean).join("\n");
   });
-  throw new N.Question(`${each.join("\n\n")}\n\nDo not choose for them. Only when nobody can answer now, as in a scheduled task, save it under the name with the date and time, and tell them that you did.`);
+  throw Object.assign(new N.Question(`${each.join("\n\n")}\n\nDo not choose for them. Only when nobody can answer now, as in a scheduled task, save it under the name with the date and time, and tell them that you did.`), { taken });
 }
 
-const trimReason =(r) => String(r ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+/** The line in the history that says when a change was sent, because GitHub shows when it was saved. See waiting.js. */
+export const waited = (s) => (s.sent ? `Sent ${s.sent}, while 2mem was paused` : "");
+export const trimReason = (r) => String(r ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
 const confidentialNow = (s, f) => N.confidentialNow(s.areas, f);
 
-export async function createNotes(s, args, approved) {
+/** What can be seen to be wrong without looking anything up. */
+function checkCreate(args) {
   const list = args.docs ?? args.notes;
   if (!Array.isArray(list) || !list.length) refuse('"docs" needs at least one document.');
   if (list.length > 10) refuse("Create at most 10 documents in one save.");
   const total = list.reduce((n, x) => n + String(x?.body ?? "").length, 0);
   if (total > N.MAX_NEW_TEXT) refuse(`That is ${total} characters of new text. Send at most ${N.MAX_NEW_TEXT} in one save. ${N.IN_PARTS}`);
+  for (const [i, x] of list.entries()) {
+    if (!x || typeof x !== "object" || typeof x.title !== "string" || !x.title.trim()) refuse(`Document ${i + 1} needs a title.`);
+    const { type, body, relates_to: rel, ...rest } = x;
+    const odd = Object.keys(rest).filter((k) => !N.CREATABLE.has(k));
+    if (odd.length) refuse(`Document ${i + 1}: ${odd.map((k) => `"${k}"`).join(", ")} cannot be set on a new document.`);
+    if (!Object.hasOwn(N.TYPES, type ?? "")) refuse(`Document ${i + 1}: "type" must be one of: ${Object.keys(N.TYPES).join(", ")}.`);
+    if (typeof body !== "string") refuse(`Document ${i + 1}: "body" must be the text of the document.`);
+    const title = N.cleanTitle(x.title);
+    if (!title || title.length > N.MAX_TITLE) refuse(`Document ${i + 1}: the title must have 1 to ${N.MAX_TITLE} characters.`);
+    if (rel !== undefined && !Array.isArray(rel)) refuse(`Document ${i + 1}: "relates_to" must be a list.`);
+  }
+  return list;
+}
 
-  const ids = list.map(() => N.newId());
+export async function createNotes(s, args, approved) {
+  const list = checkCreate(args), ids = list.map(() => N.newId());
   return save(s, async (head) => {
     const made = list.map((x, i) => {
-      if (!x || typeof x !== "object" || typeof x.title !== "string" || !x.title.trim()) refuse(`Document ${i + 1} needs a title.`);
-      const { type, body, relates_to: rel, ...rest } = x;
-      const odd = Object.keys(rest).filter((k) => !N.CREATABLE.has(k));
-      if (odd.length) refuse(`Document ${i + 1}: ${odd.map((k) => `"${k}"`).join(", ")} cannot be set on a new document.`);
-      if (!Object.hasOwn(N.TYPES, type ?? "")) refuse(`Document ${i + 1}: "type" must be one of: ${Object.keys(N.TYPES).join(", ")}.`);
-      if (typeof body !== "string") refuse(`Document ${i + 1}: "body" must be the text of the document.`);
-      const title = N.cleanTitle(x.title);
-      if (!title || title.length > N.MAX_TITLE) refuse(`Document ${i + 1}: the title must have 1 to ${N.MAX_TITLE} characters.`);
-      if (rel !== undefined && !Array.isArray(rel)) refuse(`Document ${i + 1}: "relates_to" must be a list.`);
+      const { type, body, relates_to: rel, ...rest } = x, title = N.cleanTitle(x.title);
       const path = `${N.folderOf(type)}/${N.slug(title)}.md`;
       const relates = (rel ?? []).map((r) => (r && typeof r === "object" && r.path ? { ...r, path: `/${pathOf(r.path)}` } : r));
       const text = N.compose({ ...rest, title, type, id: ids[i], status: x.status ?? (type === "original" ? "stable" : "draft"), relates_to: relates, body });
@@ -249,14 +262,18 @@ async function advice(s, notes, texts, warnings, write) {
 
 const LOCKED = "This document is locked, so every change to it needs the person's yes. If they want it open for changes again, they can ask you to unlock it: set the field locked to false. That needs their yes too.";
 
-export async function updateNotes(s, args, approved) {
+function checkUpdate(args) {
   const list = args.changes;
   if (!Array.isArray(list) || !list.length) refuse('"changes" needs at least one document to change.');
   if (list.length > 10) refuse("Change at most 10 documents in one save.");
   for (const c of list) if (c && typeof c === "object" && c.doc === undefined) c.doc = c.note;
   for (const c of list) if (!c?.doc || !Array.isArray(c.edits) || !c.edits.length) refuse('Each change needs "doc" and at least one edit in "edits".');
   if (list.flatMap((c) => c.edits).filter((e) => e?.op === "rename").length > 1) refuse("Rename one document in each save.");
+  return list;
+}
 
+export async function updateNotes(s, args, approved) {
+  const list = checkUpdate(args);
   return save(s, async (head) => {
     const targets = [];
     for (const c of list) {
@@ -275,7 +292,7 @@ export async function updateNotes(s, args, approved) {
       const name = `/${path}`;
       if (!file && !c.edits.every((e) => e.op === "restore")) refuse(`${name} no longer exists.`);
       const before = file ? file.text.replace(/\r\n/g, "\n") : "";
-      const r = await N.applyEdits(before, c.edits, { version: file?.sha, older: (v) => olderText(s, path, v) });
+      const r = await N.applyEdits(before, c.edits, { version: file?.sha, older: (v) => olderText(s, path, v), inOrder: !!s.sent });
       let { text } = r;
       shown.push(`${name}\n${r.shown.join("\n")}`);
       done.push(r.already);
@@ -481,9 +498,10 @@ export async function olderText(s, path, version) {
   return file.text;
 }
 
+const checkDelete = (args) => args.doc ?? args.note ?? refuse('"doc" is missing.');
+
 export async function deleteNote(s, args, approved) {
-  const ref = args.doc ?? args.note;
-  if (!ref) refuse('"doc" is missing.');
+  const ref = checkDelete(args);
   return save(s, async (head) => {
     const path = await findOne(s, ref);
     const [file] = await s.gh.files(head, [path]);
@@ -507,6 +525,12 @@ export async function deleteNote(s, args, approved) {
 
 // The old names stay for approvals that were waiting when 2mem was updated to 1.1.1.
 const RUN = { create_doc: createNotes, update_doc: updateNotes, delete_doc: deleteNote, create_note: createNotes, update_note: updateNotes, delete_note: deleteNote };
+const CHECK = { create_doc: checkCreate, update_doc: checkUpdate, delete_doc: checkDelete };
+/** For a change that has to wait: what is wrong with it at first sight is better heard now than tomorrow. */
+export function checkInput(tool, args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) refuse("The input must be an object.");
+  CHECK[tool](args);
+}
 const ASK_LIFE = 24 * 3600;
 const nowS = () => Math.floor(Date.now() / 1000);
 

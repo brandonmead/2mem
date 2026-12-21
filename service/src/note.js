@@ -275,12 +275,13 @@ const lines = (mark, s) => clip(s.trim()).split("\n").map((l) => `${mark} ${l}`)
 
 /**
  * Apply edits to a note's text. All of them work or a Refusal is thrown and nothing changes.
- * `ctx.version` is the version the edits are applied to; `ctx.older(version)` fetches an old text.
+ * `ctx.version` is the version the edits are applied to; `ctx.older(version)` fetches an old text. `ctx.inOrder`: these
+ * are saved one after another in the order in which they were sent, so the parts of a long text cannot get mixed up.
  */
 export async function applyEdits(text, edits, ctx) {
   let { header, body } = split(text.replace(/\r\n/g, "\n"));
   const shown = [];
-  let added = 0, already = 0, renamed = null, inOrder = !isUnfinished(header);
+  let added = 0, already = 0, renamed = null, inOrder = !!ctx.inOrder || !isUnfinished(header);
   const needHeader = () => { if (header === null) throw new Refusal("This document has no header. Use a \"rewrite\" edit to give it one."); };
 
   for (const [i, e] of edits.entries()) {
