@@ -25,6 +25,14 @@ test("possible links are on the owner's page, each with a button to take it away
   assert.ok(!(await page({ total: 0, rows: [] })).includes("Possible links"));
 });
 
+test("the owner's page leads to the update, and only when there is one", async () => {
+  const page = (more) => homePage({ step: "home", origin: "https://my.example.com", github: "https://github.com", repo: { full: "sam/my-docs", branch: "main" }, project: "p/q", login: "sam",
+    version: "1.2.4", zone: "UTC", apps: [], asks: [], aside: [], findings: [], stray: 0, isPublic: false, first: null, every: "daily", ...more }).text();
+  assert.match(await page({ newer: "1.3.0" }), /Version <strong>1\.3\.0<\/strong> is out[\s\S]*href="https:\/\/github\.com\/sam\?tab=repositories&amp;q=2mem"[\s\S]*Run workflow/);
+  assert.match(await page({ newer: "1.3.0", login: undefined }), /<li>Open your repositories on GitHub, and choose/);
+  assert.match(await page({ newer: "" }), /You have the newest version/);
+});
+
 const guide = new URL("../../guide/instructions.md", import.meta.url);
 test("the text for an AI's own instructions is the same in the guide, and fits everywhere", { skip: !existsSync(guide) && "a deployed copy has no guide" }, () => {
   assert.ok(readFileSync(guide, "utf8").includes(`\`\`\`\n${REMINDER}\n\`\`\``));

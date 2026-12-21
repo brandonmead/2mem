@@ -1,5 +1,6 @@
 // The five tools an AI gets, and the words it sees. Finding, creating, updating and deleting are
 // separate tools because AI apps let people set permissions per tool.
+import pkg from "../package.json" with { type: "json" };
 import { findings } from "./check.js";
 import { openLinks, suggestions } from "./hints.js";
 import * as M from "./map.js";
@@ -21,7 +22,8 @@ export const INSTRUCTIONS = `2mem is the person's own long-term memory: their do
 - If a tool says the person must approve, give them the link and wait. Do not look for another way.
 - When something is not saved, changed or deleted, always tell the person, with the reason. Never let them think it worked, and never keep it somewhere else instead.
 - Change documents only with these tools. Never use a GitHub connection, git or a file editor on the documents repository, even if you have one: that skips every check, and confidential documents are not protected there.
-- Do not copy from confidential documents into ordinary ones.`;
+- Do not copy from confidential documents into ordinary ones.
+- To update 2mem itself, call find_docs with no input: it gives the link and the steps.`;
 
 const text = (description, extra = {}) => ({ type: "string", description, ...extra });
 const REASON = text("One short line on why, for the history.");
@@ -324,7 +326,19 @@ async function shape(s) {
     !N.listed(s.areas).length ? `The owner has no list of areas. Use one short word, such as home or work.${closed.length ? ` Documents in these areas stay confidential: ${closed.join(", ")}.` : ""}` : `Areas:\n${N.listed(s.areas).map((a) => `- ${a.name} (${a.confidential && !s.open ? "confidential" : n.get(a.name) ?? 0})${a.about ? `: ${a.about}` : ""}`).join("\n")}`,
     types.length && `Types: ${types.map((t) => `${t.k} ${t.n}`).join(", ")}`,
     tags.length && `Tags in use: ${tags.map((t) => `${t.k} ${t.n}`).join(", ")}`,
-    `The person's own 2mem page, for connected AIs, approvals and updates: ${s.origin}`].filter(Boolean).join("\n\n");
+    `The person's own 2mem page, for connected AIs, approvals and updates: ${s.origin}`, aboutVersion(s)].filter(Boolean).join("\n\n");
+}
+
+/** For the person who asks their AI to update 2mem: the AI brings them to the right page, and they press the button. */
+function aboutVersion(s) {
+  if (!s.newer) return `2mem version ${pkg.version}. No newer one is known; 2mem looks for it every six hours.`;
+  const login = s.gh.state.app?.owner?.login;
+  return `2mem version ${pkg.version}. Version ${s.newer} is out. Only the person can update it. If they ask, give them this link and these steps, and offer to open the page if you can open pages for them:
+1. Open ${login ? `https://github.com/${login}?tab=repositories&q=2mem` : "their list of repositories on GitHub"} and choose their copy of the 2mem program, usually called 2mem. Not the repository with their documents.
+2. Open Actions, choose Update 2mem on the left, press Run workflow, and press the green Run workflow button.
+3. Wait a few minutes. Their documents are not touched. ${s.origin} then shows the new version.
+4. In this app's settings, open the 2mem connector and refresh its tools, so that nothing new is missed.
+If they get stuck: https://2mem.org/update/`;
 }
 
 async function read(s, a) {
@@ -379,4 +393,4 @@ async function read(s, a) {
   return `${top}\n${DATA}\n\n${show.slice((part - 1) * PAGE, part * PAGE).trim()}${pages > 1 ? `\n\n(part ${part} of ${pages})` : ""}`;
 }
 
-const updateNotice = (s) => s.newer && `(A newer version of 2mem is out: ${s.newer}. Tell the person once; ${s.origin} shows how to update.)`;
+const updateNotice = (s) => s.newer && `(A newer version of 2mem is out: ${s.newer}. Tell the person once, and offer to help: find_docs with no input gives the link and the steps.)`;

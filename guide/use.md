@@ -136,7 +136,7 @@ Say "undo that", or "bring back the garden plan from last week". Every version i
 
 ## Updates
 
-Your AI tells you when there is a new version, and your 2mem page shows what to press. Nothing updates by itself.
+Nothing updates by itself. Your AI tells you when there is a new version, and [a few clicks on GitHub](update.md) put it in place.
 
 After an update, 2mem checks that all your documents are still there and the same, and the first AI you use tells you the result. It
 also [checks regularly](regular-check.md), and then speaks up only when something is wrong. An update went badly? [Go back to the
