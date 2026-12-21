@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import pkg from "../package.json" with { type: "json" };
 import { catchUp, fullText, oneSection } from "../src/map.js";
 import { findSection, isConfidential, parse, slug, split } from "../src/note.js";
 import { answerAsk, datedTitle } from "../src/save.js";
@@ -141,13 +142,31 @@ test("lists, filters, problems and the overview", async () => {
 test("the AI can always tell the way to the person's own 2mem page", async () => {
   const sv = await setup();
   const add = async (title) => (await call(sv, "create_doc", { docs: [{ type: "concept", title, description: "Where things are.", area: "home", body: "Behind the house." }] })).text;
-  assert.match((await call(sv, "find_docs", {})).text, /The person's own 2mem page, for connected AIs, approvals and updates: https:\/\/my\.example\.com$/);
+  assert.match((await call(sv, "find_docs", {})).text, /The person's own 2mem page, for connected AIs, approvals and updates: https:\/\/my\.example\.com\n/);
   assert.match(await add("Shed"), /^Saved 1 new document:[\s\S]*first document from an AI[\s\S]*finish the setup: https:\/\/my\.example\.com$/);
   assert.ok(!(await add("Attic")).includes("my.example.com"), "only with the first one");
   // Someone who skipped the test sentence has finished the setup already.
   const skipped = await setup();
   await setMeta(skipped.db, "welcomed", "yes").run();
   assert.ok(!(await call(skipped, "create_doc", { docs: [{ type: "concept", title: "Shed", description: "Where things are.", area: "home", body: "Behind the house." }] })).text.includes("finish the setup"));
+});
+
+test("an AI can bring the person to an update, and speaks of one only when there is one", async () => {
+  const sv = await setup();
+  const at = async (newer, name, args = {}, owner = { id: 1, login: "sam" }) => {
+    const s = await sv.session({ newer });
+    s.gh.state.app = { ...s.gh.state.app, owner };
+    return (await callTool(s, name, args)).text;
+  };
+  const none = await at("", "find_docs");
+  assert.ok(none.includes(`2mem version ${pkg.version}. No newer one is known`) && !none.includes("Run workflow"));
+  const steps = await at("9.9.9", "find_docs");
+  assert.match(steps, /Version 9\.9\.9 is out\. Only the person can update it[\s\S]*https:\/\/github\.com\/sam\?tab=repositories&q=2mem[\s\S]*Update 2mem[\s\S]*Run workflow[\s\S]*refresh its tools/);
+  assert.match(await at("9.9.9", "find_docs", {}, null), /1\. Open their list of repositories on GitHub/);
+  for (const [name, args] of [["find_docs", { query: "watering" }], ["read_doc", { doc: "Tools" }]]) {
+    assert.match(await at("9.9.9", name, args), /A newer version of 2mem is out: 9\.9\.9\. Tell the person once, and offer to help/);
+    assert.ok(!(await at("", name, args)).includes("newer version"));
+  }
 });
 
 test("reading: whole document, section, outline, history, earlier version", async () => {

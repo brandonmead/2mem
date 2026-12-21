@@ -4,6 +4,7 @@ import pkg from "../package.json" with { type: "json" };
 import { checkIsDue, checkRegularly, checkUpdate, keep, lookAtSaves, markSeen } from "./check.js";
 import { GitHub } from "./github.js";
 import { decline, openLinks, suggest } from "./hints.js";
+import { sayUsedUp, usedUp, usedUpPage } from "./limit.js";
 import { catchUp, setAsideNotes, strayAreas } from "./map.js";
 import { handleMcp } from "./mcp.js";
 import { known, learn, roughen } from "./meaning.js";
@@ -58,6 +59,7 @@ const pages = {
       if (e instanceof AuthorizationError && e.redirectTo) return Response.redirect(e.redirectTo, 302);
       if (e instanceof AuthorizationError) return P.message("That did not work", `${e.description} Start again from your AI.`, { status: 400 });
       if (e instanceof CimdFetchError) return P.message("That did not work", "2mem could not check who made this app. Start again from your AI.", { status: 400 });
+      if (usedUp(e)) return usedUpPage();
       if (e?.status) return P.message("GitHub did not answer as expected", e.message, { status: 502, again: "/" });
       console.error("page failed", e?.stack ?? e);
       return P.message("Something went wrong", "Nothing was lost. Try again in a minute.", { status: 500, again: "/" });
@@ -123,7 +125,7 @@ async function home(c) {
   return P.homePage({
     aside: await setAsideNotes(c.db), stray: await strayAreas({ ...s, open: true }, true), links: await openLinks({ ...s, open: true }, 50),
     findings: read(c.meta.findings)?.items ?? [], upgrade: read(c.meta.upgrade), checked: read(c.meta.checked), every: c.meta.every || "daily",
-    step: stepOf(c, apps.length), first: read(c.meta.first), asks, origin: c.origin, github: c.web, repo: c.state.repo, isPublic: s.isPublic, version: pkg.version, newer: s.newer, project: PROJECT, zone: c.meta.zone,
+    step: stepOf(c, apps.length), first: read(c.meta.first), asks, origin: c.origin, github: c.web, repo: c.state.repo, isPublic: s.isPublic, version: pkg.version, newer: s.newer, project: PROJECT, login: c.state.app.owner?.login, zone: c.meta.zone,
     apps: apps.map((a) => ({ ...a, open: a.confidential && a.open_until > now() })),
   });
 }
@@ -259,17 +261,24 @@ async function tooManyNewApps(db) {
 // The tables have to exist before the sign-in library looks for anything in them.
 let tables = false;
 
+async function serve(request, env, ctx) {
+  const url = new URL(request.url);
+  if (!tables) { await loadMeta(env.DB); tables = true; }
+  // People paste the page's own address into their AI, because it is the one they know. Send the AI on to /mcp,
+  // with the same request. The owner's own forms are not JSON, so they never get here.
+  if (url.pathname === "/" && fromAnAi(request)) return new Response(null, { status: 307, headers: { Location: `${url.origin}/mcp` } });
+  if (url.pathname === "/oauth/register" && request.method === "POST") {
+    if (await tooManyNewApps(env.DB)) return Response.json({ error: "temporarily_unavailable", error_description: "Too many new apps. Try again in an hour." }, { status: 429 });
+  }
+  return provider(url.origin).fetch(request, { ...env, OAUTH_KV: new SignInStore(env.DB) }, ctx);
+}
+
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    if (!tables) { await loadMeta(env.DB); tables = true; }
-    // People paste the page's own address into their AI, because it is the one they know. Send the AI on to /mcp,
-    // with the same request. The owner's own forms are not JSON, so they never get here.
-    if (url.pathname === "/" && fromAnAi(request)) return new Response(null, { status: 307, headers: { Location: `${url.origin}/mcp` } });
-    if (url.pathname === "/oauth/register" && request.method === "POST") {
-      if (await tooManyNewApps(env.DB)) return Response.json({ error: "temporarily_unavailable", error_description: "Too many new apps. Try again in an hour." }, { status: 429 });
+    try { return await serve(request, env, ctx); } catch (e) {
+      if (!usedUp(e)) throw e;
+      return sayUsedUp(request, (r) => handleMcp(r, async () => { throw e; }));
     }
-    return provider(url.origin).fetch(request, { ...env, OAUTH_KV: new SignInStore(env.DB) }, ctx);
   },
 
   /**

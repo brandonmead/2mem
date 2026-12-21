@@ -1,6 +1,7 @@
 // The connection an AI uses (MCP over HTTP). Two generations are in use: the older one opens with
 // "initialize", the newer one (2026-07-28) describes itself in every request. Both work here.
 import pkg from "../package.json" with { type: "json" };
+import { tellAi, usedUp } from "./limit.js";
 import { INSTRUCTIONS, TOOLS, afterLink, callTool } from "./tools.js";
 
 const MODERN = "2026-07-28";
@@ -85,10 +86,10 @@ async function answer(method, params, modern, open, times) {
     case "tools/call": {
       const tool = RENAMED[params.name] ?? params.name;
       if (!TOOLS.some((t) => t.name === tool)) throw new RpcError(-32602, `Unknown tool: ${String(params.name).slice(0, 60)}`);
-      let s = await open();
-      if (!s) return { content: [{ type: "text", text: "2mem is not ready for this AI. The person can connect it again from their AI's settings." }], isError: true };
-      let out;
+      let s, out;
       try {
+        s = await open();
+        if (!s) return { content: [{ type: "text", text: "2mem is not ready for this AI. The person can connect it again from their AI's settings." }], isError: true };
         if (modern && typeof params.requestState === "string") {
           out = await afterLink(s, params.requestState, params.inputResponses?.approve?.action, times);
           if (!out) s = (await open()) ?? s;
@@ -100,7 +101,7 @@ async function answer(method, params, modern, open, times) {
         }
       } catch (e) {
         console.error("tool failed", tool, e?.stack ?? e);
-        out = { text: "NOT CONFIRMED. Something went wrong in 2mem and this did not finish. Try the same call once more. If it fails again, tell the person that it did not work.", error: true };
+        out = { text: usedUp(e) ? tellAi(!!s) : "NOT CONFIRMED. Something went wrong in 2mem and this did not finish. Try the same call once more. If it fails again, tell the person that it did not work.", error: true };
       }
       return { content: [{ type: "text", text: out.text }], ...(out.error ? { isError: true } : {}) };
     }
