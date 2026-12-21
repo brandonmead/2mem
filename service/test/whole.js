@@ -10,6 +10,15 @@ import { FakeGitHub, SETTINGS, note } from "./fakes.js";
 const hub = new FakeGitHub();
 let web, dev, origin;
 
+/** Only here: a request with the header "used-up" meets a database whose daily allowance is used up. */
+const usedUpOnRequest = {
+  name: "used-up", enforce: "pre",
+  transform: (code, id) => (id.endsWith("/src/index.js") ? `${code.replace("export default {", "const real = {")}
+const gone = async () => { throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit."); };
+const row = { bind: () => row, run: gone, all: gone, first: gone }, DB = { prepare: () => row, batch: gone };
+export default { scheduled: (e, env, ctx) => real.scheduled(e, env, ctx), fetch: (r, env, ctx) => real.fetch(r, r.headers.has("used-up") ? { ...env, DB } : env, ctx) };` : undefined),
+};
+
 before(async () => {
   web = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
@@ -17,7 +26,7 @@ before(async () => {
     const r = await hub.fetcher(`http://localhost${req.url}`, { method: req.method, headers, ...(chunks.length ? { body: Buffer.concat(chunks).toString() } : {}) }).catch(() => new Response("", { status: 500 }));
     res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer()));
   }).listen(8799, "127.0.0.1");
-  dev = await vite({ mode: "test", logLevel: "error", server: { port: 8798, strictPort: true, host: "127.0.0.1" } });
+  dev = await vite({ mode: "test", logLevel: "error", plugins: [usedUpOnRequest], server: { port: 8798, strictPort: true, host: "127.0.0.1" } });
   await dev.listen();
   origin = "http://127.0.0.1:8798";
 });
@@ -235,6 +244,30 @@ test("7. the owner's yes: deleting, and only by the owner", async () => {
   assert.ok(hub.text("decision/summer-trip.md"));
   assert.match((await owner.go(path, { form: { answer: "yes" } })).text, /Deleted/);
   assert.equal(hub.text("decision/summer-trip.md"), undefined);
+});
+
+test("7a. the daily allowance is used up: changes wait in the other storage, and are saved after midnight", async () => {
+  const before = hub.commits.length, away = { "used-up": "1" };
+  const use = async (name, args) => (await (await claude.post({ jsonrpc: "2.0", id: 70, method: "tools/call", params: { name, arguments: args } }, away)).json()).result;
+  const docs = [{ type: "concept", title: "Roof", description: "It leaks.", area: "family", body: "Call the roofer. Ünïcode ✓" }];
+  assert.match((await use("create_doc", { docs })).content[0].text, /^WAITING, NOT SAVED YET: "Create Roof"/);
+  assert.match((await use("update_doc", { changes: [{ doc: "Roof", edits: [{ op: "append", text: "On Monday." }] }] })).content[0].text, /^WAITING/);
+  assert.match((await use("create_doc", { docs })).content[0].text, /set aside before/);
+  const read = await use("find_docs", {});
+  assert.ok(read.isError);
+  assert.match(read.content[0].text, /2 changes wait already, all sent through this connection/);
+  assert.equal((await owner.go("/", { headers: away })).status, 503);
+  // A token that 2mem never gave out: it hears why nothing works, and nothing of it is kept.
+  const other = new Ai("Other", "https://other.example.com/cb"); other.access = "a:b:c";
+  assert.match((await (await other.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create_doc", arguments: { docs } } }, away)).json()).result.content[0].text, /^NOT SAVED\. 2mem is paused/);
+  assert.equal(hub.commits.length, before);
+  for (let m = 0; m < 4; m++) assert.equal((await fetch(`${origin}/cdn-cgi/local/scheduled?cron=${encodeURIComponent("* * * * *")}&time=${Date.UTC(2026, 11, 18, 0, m)}`)).status, 200);
+  assert.equal(hub.commits.length, before + 2);
+  assert.match(hub.text("concept/roof.md"), /Call the roofer\. Ünïcode ✓\s+On Monday\./);
+  assert.match((await claude.use("find_docs", {})).text, /The 2 changes that waited while 2mem was paused are saved now/);
+  // Out of the way of the tests that count documents.
+  const ask = await claude.use("delete_doc", { doc: "Roof" });
+  assert.match((await owner.go(new URL(/(http\S+\/approve\/\S+)/.exec(ask.text)[1]).pathname, { form: { answer: "yes" } })).text, /Deleted/);
 });
 
 test("8. confidential notes: off until switched on for that AI, then one yes for an hour", async () => {

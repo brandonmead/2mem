@@ -118,9 +118,18 @@ export const moveHead = (db, from, to) => db.prepare(
    ON CONFLICT (k) DO UPDATE SET v = CASE WHEN v = ?1 THEN ?2 ELSE NULL END`,
 ).bind(from, to);
 
-/** The small part of Cloudflare KV that the sign-in library uses, kept in the database instead. */
+/**
+ * The small part of Cloudflare KV that the sign-in library uses, kept in the database instead. `copies` is a real one: it
+ * gets a copy of what recognizes a connected AI, for the hours in which the database does not answer. See waiting.js.
+ */
 export class SignInStore {
-  constructor(db, now = () => Math.floor(Date.now() / 1000)) { this.db = db; this.now = now; }
+  constructor(db, { now = () => Math.floor(Date.now() / 1000), copies } = {}) { this.db = db; this.now = now; this.copies = copies; }
+
+  async copy(k, work) {
+    if (!this.copies || !k.startsWith("token:")) return;
+    // Without the copy everything still works, except for setting changes aside on a day like that.
+    try { await work(this.copies); } catch (e) { console.warn("sign-in not copied", String(e?.message ?? e)); }
+  }
 
   async get(k, options) {
     const row = await this.db.prepare("SELECT v FROM kv WHERE k = ? AND (expires IS NULL OR expires > ?)").bind(k, this.now()).first();
@@ -130,11 +139,11 @@ export class SignInStore {
 
   async put(k, v, { expirationTtl, expiration } = {}) {
     const expires = expiration ?? (expirationTtl ? this.now() + expirationTtl : null);
-    await this.db.prepare("INSERT INTO kv (k, v, expires) VALUES (?, ?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v, expires = excluded.expires")
-      .bind(k, v, expires).run();
+    await Promise.all([this.db.prepare("INSERT INTO kv (k, v, expires) VALUES (?, ?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v, expires = excluded.expires")
+      .bind(k, v, expires).run(), this.copy(k, (kv) => kv.put(k, v, { expirationTtl: Math.max(60, (expires ?? this.now() + 3600) - this.now()) }))]);
   }
 
-  async delete(k) { await this.db.prepare("DELETE FROM kv WHERE k = ?").bind(k).run(); }
+  async delete(k) { await Promise.all([this.db.prepare("DELETE FROM kv WHERE k = ?").bind(k).run(), this.copy(k, (kv) => kv.delete(k))]); }
 
   async list({ prefix = "", limit = 1000, cursor = "" } = {}) {
     const { results } = await this.db.prepare("SELECT k, expires FROM kv WHERE k >= ?1 AND k < ?2 AND k > ?3 AND (expires IS NULL OR expires > ?4) ORDER BY k LIMIT ?5")
@@ -153,7 +162,8 @@ export class SignInStore {
 export const sweep = (db, now = Math.floor(Date.now() / 1000)) => db.batch([
   db.prepare("DELETE FROM kv WHERE expires IS NOT NULL AND expires <= ?").bind(now),
   db.prepare("DELETE FROM kv WHERE k >= 'client:' AND k < 'client;' AND v ->> '$.registrationDate' < ? AND substr(k, 8) NOT IN (SELECT client FROM apps)").bind(now - 86400),
-  db.prepare("DELETE FROM asks WHERE created < ?").bind(now - 7 * 86400),
+  // What waited and could not be saved stays until the owner throws it away: it can be the only copy.
+  db.prepare("DELETE FROM asks WHERE created < ? AND state NOT IN ('queued', 'unsaved')").bind(now - 7 * 86400),
 ]);
 
 export async function sha256(text) {

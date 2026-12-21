@@ -175,6 +175,7 @@ ${d.isPublic && html`<section><h2 class="bad">Your documents repository is publi
 ${d.findings.length > 0 && html`<section><h2 class="bad">2mem found something</h2><ul>${d.findings.map((f) => html`<li>${f.text}</li>`)}</ul>
 <form method="post" action="/seen">${d.findings.map((f) => html`<input type="hidden" name="key" value="${f.key}">`)}<button>I have seen this</button></form><p class="soft">Until you press this, your AIs keep reminding you. <a href="https://2mem.org/help/#when-2mem-found-something" target="_blank" rel="noopener">What to do about it</a>.</p></section>`}
 ${d.asks.length > 0 && html`<section><h2>Waiting for your answer</h2><ul>${d.asks.map((a) => html`<li><a href="/approve/${a.id}">${a.title}</a></li>`)}</ul></section>`}
+${d.unsaved?.length > 0 && html`<section><h2 class="bad">Could not be saved</h2><p>Your AIs sent these while 2mem was paused, and a check refused them afterwards. Open one to see why, and to copy its text.</p><ul>${d.unsaved.map((u) => html`<li><a href="/waiting/${u.id}">${u.title}</a></li>`)}</ul></section>`}
 ${d.step === "ai" && html`<section data-step="ai">${aiSteps(d.origin)}<p><strong>Connected?</strong> Come back to <a href="/">this page</a> for the last step: a quick test. It is your own 2mem page, so bookmark it.</p>
 <p><strong>Does it still say step 3?</strong> Then your AI is not connected yet. Adding 2mem and connecting it are two things: press <strong>Connect</strong> for 2mem in your AI's settings, and then <strong>Yes, connect it</strong> on the page from your own 2mem. In Claude, the button can be under the <strong>Tool permissions</strong> tab of the connector.</p></section>`}
 ${d.step === "try" && tryIt(d)}${d.step === "won" && itWorks(d)}
@@ -196,6 +197,12 @@ export const welcomePage = () => page("2mem", html`<section><p>This is someone's
 export const askPage = (a, app) => page(a.title, html`
 <section><p class="soft">${app ? app.name : "An AI that is no longer connected"} asks for this. Nothing has changed yet.</p><pre>${a.detail}</pre>
 <form method="post" action="/approve/${a.id}" data-answer="${a.id}"><button name="answer" value="yes">Yes, do it</button><button class="plain" name="answer" value="no">No</button></form></section>`);
+
+export const unsavedPage = (u, zone) => page(u.title, html`
+<section><p class="soft">Sent by ${u.app ?? "an AI that is no longer connected"} on ${localTime(u.at, zone)}, while 2mem was paused.${u.reason && ` Its reason: ${u.reason}`}</p>
+<p><strong>Not saved, because:</strong></p><pre>${u.why}</pre>
+<p>Still needed? Copy the text, give it to your AI, and tell it what to change.</p><button class="plain" data-copy="${u.text}">Copy the text</button><pre>${u.text}</pre>
+<form method="post" action="/waiting/${u.id}"><button class="plain">Throw it away</button></form><p><a href="/">Back to your 2mem page</a></p></section>`);
 
 const DONE = { done: "Done", declined: "Not changed", failed: "Not changed", gone: "No longer open", working: "One moment" };
 // A change that went wrong stays on the screen. Everything else closes by itself.

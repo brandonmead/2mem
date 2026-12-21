@@ -148,8 +148,8 @@ Want an email as well? Open [2mem on GitHub](https://github.com/brandonmead/2mem
 ## Stopping
 
 - **One AI:** press **Disconnect** on your 2mem page.
-- **Everything:** in Cloudflare, delete the `2mem` service and its database. On GitHub, open **Settings**,
-  **Applications**, and uninstall the 2mem connection you named during the setup.
+- **Everything:** in Cloudflare, delete the `2mem` service, its database, and its storage under **Workers KV**, called
+  `2mem-waiting`. On GitHub, open **Settings**, **Applications**, and uninstall the 2mem connection you named during the setup.
 
 Your documents stay on GitHub as ordinary files. You can download, keep or delete them.
 

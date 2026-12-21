@@ -18,7 +18,7 @@ async function setup() {
     const body = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...more,
       _meta: { "io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientCapabilities": can ? { elicitation: can } : {} } } };
     const request = new Request("https://my.example.com/mcp", { method: "POST", body: JSON.stringify(body), headers: { "MCP-Protocol-Version": V, "Mcp-Method": "tools/call", "Mcp-Name": name } });
-    return (await (await handleMcp(request, over ?? open, { wait, step: 5 })).json()).result;
+    return (await (await handleMcp(request, over ?? open, { times: { wait, step: 5 } })).json()).result;
   };
   const back = (state, action = "accept") => ({ requestState: state, inputResponses: { approve: { action } } });
   const say = async (id, yes) => answerAsk(await sv.session(), id, yes);

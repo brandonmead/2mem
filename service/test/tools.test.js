@@ -533,7 +533,7 @@ test("sign-in records: expiry and paging", async () => {
   const db = new FakeD1();
   await loadMeta(db);
   let now = 1000;
-  const kv = new SignInStore(db, () => now);
+  const kv = new SignInStore(db, { now: () => now });
   await kv.put("token:a", '{"x":1}', { expirationTtl: 60 });
   await kv.put("token:b", "2"); await kv.put("token:c", "3"); await kv.put("other", "4");
   assert.deepEqual(await kv.get("token:a", { type: "json" }), { x: 1 });

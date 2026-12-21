@@ -1,8 +1,9 @@
 // The connection an AI uses (MCP over HTTP). Two generations are in use: the older one opens with
 // "initialize", the newer one (2026-07-28) describes itself in every request. Both work here.
 import pkg from "../package.json" with { type: "json" };
-import { tellAi, usedUp } from "./limit.js";
+import { usedUp } from "./limit.js";
 import { INSTRUCTIONS, TOOLS, afterLink, callTool } from "./tools.js";
+import { whilePaused } from "./waiting.js";
 
 const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -20,8 +21,11 @@ class RpcError extends Error {
 const respond = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 const failure = (id, e) => respond({ jsonrpc: "2.0", id: id ?? null, error: { code: e.code, message: e.message, ...(e.data ? { data: e.data } : {}) } }, e.status);
 
-/** Answer one request. `open()` gives the session for this AI, or null when the owner disconnected it. */
-export async function handleMcp(request, open, times) {
+/**
+ * Answer one request. `open()` gives the session for this AI, or null when the owner disconnected it. `wait` is where its
+ * changes are set aside when the database does not answer: { kv, app }.
+ */
+export async function handleMcp(request, open, { wait, times } = {}) {
   const origin = request.headers.get("origin");
   if (origin && !origin.startsWith("https://")) return failure(null, new RpcError(-32600, "Origin not allowed", { status: 403 }));
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -39,7 +43,7 @@ export async function handleMcp(request, open, times) {
     id = msg.id;
     const params = msg.params ?? {};
     const modern = checkVersion(request, msg, params);
-    const result = await answer(msg.method, params, modern, open, times);
+    const result = await answer(msg.method, params, modern, open, { wait, times });
     if (modern) {
       result.resultType ??= "complete";
       result._meta = { "io.modelcontextprotocol/serverInfo": SERVER };
@@ -74,7 +78,7 @@ function plain(value) {
   try { return new TextDecoder().decode(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0))); } catch { return null; }
 }
 
-async function answer(method, params, modern, open, times) {
+async function answer(method, params, modern, open, { wait, times }) {
   const cache = modern ? { ttlMs: 3_600_000, cacheScope: "public" } : {};
   switch (method) {
     case "initialize":
@@ -101,7 +105,8 @@ async function answer(method, params, modern, open, times) {
         }
       } catch (e) {
         console.error("tool failed", tool, e?.stack ?? e);
-        out = { text: usedUp(e) ? tellAi(!!s) : "NOT CONFIRMED. Something went wrong in 2mem and this did not finish. Try the same call once more. If it fails again, tell the person that it did not work.", error: true };
+        out = usedUp(e) ? await whilePaused(wait, s, tool, params.arguments)
+          : { text: "NOT CONFIRMED. Something went wrong in 2mem and this did not finish. Try the same call once more. If it fails again, tell the person that it did not work.", error: true };
       }
       return { content: [{ type: "text", text: out.text }], ...(out.error ? { isError: true } : {}) };
     }
