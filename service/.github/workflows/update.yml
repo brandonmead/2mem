@@ -20,7 +20,8 @@ jobs:
           test -f new/service/cloudflare.config.ts
           version=$(node -p 'require("./new/service/package.json").version')
           # Everything is replaced, except this button: GitHub does not let it change itself.
-          rsync -a --delete --exclude .git --exclude .github new/service/ mine/
+          # By content: both copies were made in the same second, so a file of the same size would look unchanged.
+          rsync -a --checksum --delete --exclude .git --exclude .github new/service/ mine/
           cd mine
           git add -A
           if git diff --cached --quiet; then echo "You already have version $version."; exit 0; fi
