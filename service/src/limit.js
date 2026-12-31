@@ -31,6 +31,9 @@ ${TELL} Say that it waits and is not saved yet. Do not send it again, set a remi
 - More can be sent now, also the next parts of a long text: append to the same title, without a version.
 - Nothing can be searched or read until then, so write down what you are not sure about instead of guessing what a document says.`,
 
+  /** Set aside it is not, and sending it again now does not help. */
+  held: (why) => `NOT SAVED, and not set aside. ${why} ${paused()} Tell the person that.`,
+
   refused: (why) => `NOT SAVED, and not set aside. ${why.replace(/^Nothing was (?:saved|changed)\. /, "")}\n\nPut this right and send it again. ${paused()} ${CHANGES} Tell the person that.`,
 
   /** It could not be set aside either, or 2mem cannot tell who is asking. */
@@ -42,12 +45,16 @@ ${TELL} Name each document that is not saved, and keep its full text here in thi
   saved: (title) => `SAVED: "${title}". It is in the person's GitHub repository. Do not send it again. Right after that, the daily allowance ran out: ${paused()} Until then nothing can be searched or read. ${TELL}`,
 };
 
-export const usedUpPage = () => message("2mem is paused for today", `${WHY} 2mem works again by itself ${until()}. Your documents are safe in your GitHub repository. Changes that your AIs send before then are set aside, and saved after that.`, { status: 503 });
+/** `path`: where the owner was. After an answer nobody knows yet whether it was carried out, so that is what the page says. */
+export const usedUpPage = (path = "") => message("2mem is paused for today", `${WHY} 2mem works again by itself ${until()}. Your documents are safe in your GitHub repository. ${/^\/(?:approve\/|suggestions$)/.test(path)
+  ? "If you have just answered a question here, do not count on it that this was done. When 2mem works again, it looks whether the change was saved. If not, it does it again, or the question is on your 2mem page again."
+  : /^\/(?:objects|ledger|new|settings|types|grants|links)$/.test(path) ? "If you have just saved or changed something here, do not count on it that this was done. When 2mem works again, look on this page whether it is there, and do it again if it is not. Changes that your AIs send before then are set aside, and saved after that."
+  : "Changes that your AIs send before then are set aside, and saved after that."}`, { status: 503 });
 
 /** The answer to a request that 2mem could not even begin. `answerAi` answers an AI without the database. */
 export function sayUsedUp(request, answerAi) {
   const path = new URL(request.url).pathname;
   if (path === "/mcp" && request.method === "POST" && !request.bodyUsed && /^Bearer ./i.test(request.headers.get("authorization") ?? "")) return answerAi(request);
   if (path === "/mcp" || path === "/token" || path.startsWith("/oauth/")) return Response.json({ error: "temporarily_unavailable", error_description: `${WHY} It works again ${until()}.` }, { status: 503 });
-  return usedUpPage();
+  return usedUpPage(path);
 }

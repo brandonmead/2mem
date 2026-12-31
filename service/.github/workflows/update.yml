@@ -17,6 +17,11 @@ jobs:
           gh auth setup-git
           git clone --quiet --depth 1 https://github.com/brandonmead/2mem.git new
           git clone --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" mine
+          # A copy made by hand (a fork) keeps the program in service/. Replacing everything would break it.
+          if [ -d mine/service ]; then
+            echo "::error::Nothing was changed. This copy was made by hand: it has a service folder at its top, and this button would break it. To update, open your copy on GitHub and press Sync fork."
+            exit 1
+          fi
           test -f new/service/cloudflare.config.ts
           version=$(node -p 'require("./new/service/package.json").version')
           # Everything is replaced, except this button: GitHub does not let it change itself.

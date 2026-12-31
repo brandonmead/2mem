@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { mainPage } from "../src/home.js";
 import { REMINDER, homePage } from "../src/pages.js";
 
 /** What the owner's page says about their documents, after its own script has run. */
@@ -17,20 +18,19 @@ async function says(progress) {
   return count.textContent;
 }
 
-test("possible links are on the owner's page, each with a button to take it away", async () => {
-  const page = (links) => homePage({ step: "home", origin: "https://my.example.com", github: "https://github.com", repo: { full: "sam/my-docs", branch: "main" }, project: "p/q",
-    version: "1", zone: "UTC", apps: [], asks: [], aside: [], findings: [], stray: 0, isPublic: false, first: null, every: "daily", links }).text();
-  const html = await page({ total: 1, rows: [{ src: "concept/a.md", dst: "concept/b.md", why: "mentions", a: "A <b>", b: "B" }] });
-  assert.match(html, /Possible links \(1\)[\s\S]*action="\/no-link"><p>A &#?\w+;b&#?\w+; mentions B <input type="hidden" name="src" value="concept\/a\.md">/);
-  assert.ok(!(await page({ total: 0, rows: [] })).includes("Possible links"));
+const FIRST = { origin: "https://my.example.com", github: "https://github.com", repo: { full: "sam/my-docs", branch: "main" }, project: "p/q", login: "sam", version: "1.2.4", newer: "", zone: "UTC", apps: [], asks: [], aside: [],
+  findings: [], stray: 0, isPublic: false, every: "daily", open: null, waiting: { tidy: 0, changes: 0, agents: 0, ends: 0, links: 0, total: 0 }, nav: { here: "/", count: 0 } };
+test("the first page counts the suggestions, and leads to them", async () => {
+  const page = (count) => mainPage({ ...FIRST, nav: { here: "/", count } }).text();
+  assert.match(await page(1), /<a href="\/suggestions"[^>]*>Suggestions[\s\S]*<a href="\/suggestions"><strong>1<\/strong><span>suggestion<\/span>/);
+  assert.match(await page(0), /<strong>0<\/strong><span>suggestions<\/span>/);
 });
 
-test("the owner's page leads to the update, and only when there is one", async () => {
-  const page = (more) => homePage({ step: "home", origin: "https://my.example.com", github: "https://github.com", repo: { full: "sam/my-docs", branch: "main" }, project: "p/q", login: "sam",
-    version: "1.2.4", zone: "UTC", apps: [], asks: [], aside: [], findings: [], stray: 0, isPublic: false, first: null, every: "daily", ...more }).text();
-  assert.match(await page({ newer: "1.3.0" }), /Version <strong>1\.3\.0<\/strong> is out[\s\S]*href="https:\/\/github\.com\/sam\?tab=repositories&amp;q=2mem"[\s\S]*Run workflow/);
+test("the first page leads to the update, and only when there is one", async () => {
+  const page = (more) => mainPage({ ...FIRST, ...more }).text();
+  assert.match(await page({ newer: "1.3.0" }), /Version 1\.3\.0 is out[\s\S]*href="https:\/\/github\.com\/sam\?tab=repositories&amp;q=2mem"[\s\S]*Run workflow/);
   assert.match(await page({ newer: "1.3.0", login: undefined }), /<li>Open your repositories on GitHub, and choose/);
-  assert.match(await page({ newer: "" }), /You have the newest version/);
+  const now = await page({}); assert.match(now, /the newest version/); assert.doesNotMatch(now, /Run workflow/);
 });
 
 const guide = new URL("../../guide/instructions.md", import.meta.url);

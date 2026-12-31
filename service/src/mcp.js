@@ -1,6 +1,7 @@
 // The connection an AI uses (MCP over HTTP). Two generations are in use: the older one opens with
 // "initialize", the newer one (2026-07-28) describes itself in every request. Both work here.
 import pkg from "../package.json" with { type: "json" };
+import { doAgain } from "./check.js";
 import { usedUp } from "./limit.js";
 import { INSTRUCTIONS, TOOLS, afterLink, callTool } from "./tools.js";
 import { whilePaused } from "./waiting.js";
@@ -32,8 +33,12 @@ export async function handleMcp(request, open, { wait, times } = {}) {
 
   let id = null;
   try {
-    const raw = await request.text();
-    if (raw.length > MAX_BODY) throw new RpcError(-32600, "The request is too large", { status: 413 });
+    // Counted in bytes, and refused before reading when the request says it is larger.
+    const tooLarge = () => new RpcError(-32600, "The request is too large", { status: 413 });
+    if (Number(request.headers.get("content-length")) > MAX_BODY) throw tooLarge();
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength > MAX_BODY) throw tooLarge();
+    const raw = new TextDecoder().decode(bytes);
     let msg;
     try { msg = JSON.parse(raw); } catch { throw new RpcError(-32700, "Not valid JSON", { status: 400 }); }
     if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
@@ -78,6 +83,25 @@ function plain(value) {
   try { return new TextDecoder().decode(Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0))); } catch { return null; }
 }
 
+/**
+ * Some apps send a list or an object as JSON text, a number as text, or an empty text in every field they do not use. It is
+ * read as what it was meant to be. What cannot be, stays as it was sent, and gets the same answer as before.
+ */
+export function asMeant(v, schema) {
+  if (schema?.type === "array" || schema?.type === "object") {
+    if (typeof v === "string") {
+      try { const read = JSON.parse(v); if (read && typeof read === "object" && Array.isArray(read) === (schema.type === "array")) v = read; } catch { /* it is not JSON */ }
+    }
+    if (schema.type === "array") return Array.isArray(v) ? v.map((x) => asMeant(x, schema.items)) : v;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, asMeant(x, schema.properties?.[k])])
+      .filter(([k, x]) => !(schema.properties?.[k]?.type && !schema.required?.includes(k) && (x === null || (x === "" && (schema.properties[k].type !== "string" || schema.properties[k].enum))))));
+  }
+  if (schema?.type === "boolean") return /^\s*(?:true|false)\s*$/i.test(typeof v === "string" ? v : "") ? /true/i.test(v) : v;
+  if (/^(?:number|integer)$/.test(schema?.type)) return typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : v;
+  return schema?.type === "string" && typeof v === "number" ? String(v) : v;
+}
+
 async function answer(method, params, modern, open, { wait, times }) {
   const cache = modern ? { ttlMs: 3_600_000, cacheScope: "public" } : {};
   switch (method) {
@@ -89,7 +113,9 @@ async function answer(method, params, modern, open, { wait, times }) {
     case "tools/list": return { tools: TOOLS, ...cache };
     case "tools/call": {
       const tool = RENAMED[params.name] ?? params.name;
-      if (!TOOLS.some((t) => t.name === tool)) throw new RpcError(-32602, `Unknown tool: ${String(params.name).slice(0, 60)}`);
+      const known = TOOLS.find((t) => t.name === tool);
+      if (!known) throw new RpcError(-32602, `Unknown tool: ${String(params.name).slice(0, 60)}`);
+      const args = asMeant(params.arguments ?? {}, known.inputSchema);
       let s, out;
       try {
         s = await open();
@@ -98,15 +124,17 @@ async function answer(method, params, modern, open, { wait, times }) {
           out = await afterLink(s, params.requestState, params.inputResponses?.approve?.action, times);
           if (!out) s = (await open()) ?? s;
         }
-        out ??= await callTool(s, tool, params.arguments ?? {});
+        out ??= await callTool(s, tool, args);
         if (out.ask && modern && params._meta?.[CAN]?.elicitation?.url) {
           const message = `${out.ask.title}. Your 2mem page shows the details and asks for your yes.`;
           return { resultType: "input_required", inputRequests: { approve: { method: "elicitation/create", params: { mode: "url", url: out.ask.url, message } } }, requestState: out.ask.id };
         }
       } catch (e) {
         console.error("tool failed", tool, e?.stack ?? e);
-        out = usedUp(e) ? await whilePaused(wait, s, tool, params.arguments)
-          : { text: "NOT CONFIRMED. Something went wrong in 2mem and this did not finish. Try the same call once more. If it fails again, tell the person that it did not work.", error: true };
+        const saved = s?.committed ?? s?.settled;
+        out = usedUp(e) ? await whilePaused(wait, s, tool, args)
+          // The change itself had arrived; only what comes after it went wrong.
+          : saved ? { text: `Saved: "${saved}". Something else went wrong right after that, so this answer is short. Do not send it again.` } : { text: ["NOT CONFIRMED. Something went wrong in 2mem and this did not finish. Try the same call once more. If it fails again, tell the person that it did not work.", doAgain(s)].filter(Boolean).join("\n\n"), error: true };
       }
       return { content: [{ type: "text", text: out.text }], ...(out.error ? { isError: true } : {}) };
     }

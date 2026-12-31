@@ -75,18 +75,26 @@ function readMap(lines, at) {
   return out;
 }
 
-function stripComment(s) {
+function stripComment(s, pairs = true) {
   let quote = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quote) {
-      if (c === "\\" && quote === '"') i++;
+      if ((c === "\\" && quote === '"') || (pairs && isApostrophe(s, i, quote))) i++;
       else if (c === quote) quote = "";
     } else if ((c === '"' || c === "'") && (i === 0 || /[\s,[{:]/.test(s[i - 1]))) quote = c;
-    else if (c === "#" && (i === 0 || /\s/.test(s[i - 1]))) return s.slice(0, i).trim();
+    // Only after a space or a tab, as in every other program. Any other white space belongs to the text. But after a list or a
+    // quote that has ended, no more text can come: a no-break space, typed by accident, must not make the header unreadable.
+    else if (c === "#" && (i === 0 || /[ \t]/.test(s[i - 1]) || (/\s/.test(s[i - 1]) && /^(?:\[[^]*\]|\{[^]*\}|"[^]*"|'[^]*')$/.test(s.slice(0, i).trim())))) return s.slice(0, i).trim();
   }
-  return s.trim();
+  return quote && pairs ? stripComment(s, false) : s.trim();
 }
+
+/**
+ * Inside single quotes, two of them are an apostrophe and not the end: 'Anna''s list'. When the quote is never closed that way,
+ * somebody typed one too many, as in 'Anna''. Then `pairs` is false, and the first one is the end.
+ */
+const isApostrophe = (s, i, quote) => quote === "'" && s[i] === "'" && s[i + 1] === "'";
 
 function scalarOrFlow(s, at) {
   if (s[0] === "[") {
@@ -106,19 +114,20 @@ function scalarOrFlow(s, at) {
   return scalar(s, at);
 }
 
-function splitFlow(s, at) {
+function splitFlow(s, at, pairs = true) {
   const out = [];
   let depth = 0, quote = "", from = 0;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quote) {
-      if (c === "\\" && quote === '"') i++;
+      if ((c === "\\" && quote === '"') || (pairs && isApostrophe(s, i, quote))) i++;
       else if (c === quote) quote = "";
     } else if ((c === '"' || c === "'") && /^\s*$/.test(s.slice(Math.max(from, lastBreak(s, i)), i))) quote = c;
     else if (c === "[" || c === "{") depth++;
     else if (c === "]" || c === "}") depth--;
     else if (c === "," && !depth) { out.push(s.slice(from, i).trim()); from = i + 1; }
   }
+  if (quote && pairs) return splitFlow(s, at, false);
   if (quote) throw new HeaderError(`header line ${at} has a quote that is never closed`);
   const last = s.slice(from).trim();
   if (last) out.push(last);
@@ -159,7 +168,7 @@ function writeScalar(v) {
   if (v === null || v === undefined) return "null";
   if (typeof v === "boolean") return String(v);
   const s = String(v);
-  const plain = PLAIN.test(s) && s === s.trim() && !/: |:$| #/.test(s) && !/^(true|false|null|yes|no|on|off|~)$/i.test(s)
+  const plain = PLAIN.test(s) && s === s.trim() && !/: |:$|\s#/.test(s) && !/^(true|false|null|yes|no|on|off|~)$/i.test(s)
     && !/^[\d.+-]+$/.test(s);
   return plain ? s : JSON.stringify(s);
 }
@@ -178,13 +187,28 @@ export function writeField(key, value) {
   return `${key}: ${writeFlow(value)}`;
 }
 
+/** One more item at the end of a list that has a line for each. Nothing when the field is written in another way. */
+export function addItem(header, key, value) {
+  const lines = header.split("\n"), at = lines.findIndex((l) => KEY.exec(l)?.[1].toLowerCase() === key);
+  if (at < 0 || !/^[^:]+:\s*(?:#.*)?$/.test(lines[at])) return null;
+  let last = 0, indent = "";
+  for (let i = at + 1; i < lines.length && !KEY.test(lines[i]); i++) {
+    if (!lines[i].trim() || /^\s*#/.test(lines[i])) continue;
+    if (!last) indent = /^\s*/.exec(lines[i])[0];
+    last = i;
+  }
+  return last ? [...lines.slice(0, last + 1), `${indent}- ${writeFlow(value)}`, ...lines.slice(last + 1)].join("\n") : null;
+}
+
 /** Replace, add or (with null) remove one field, leaving every other header line as it was. */
 export function setField(header, key, value) {
   const lines = header.split("\n");
   const at = lines.findIndex((l) => KEY.exec(l)?.[1].toLowerCase() === key);
   const fresh = value === null || value === undefined ? [] : writeField(key, value).split("\n");
   if (at < 0) return [...lines, ...fresh].join("\n");
-  let end = at + 1;
-  while (end < lines.length && !KEY.test(lines[end]) && !lines[end].startsWith("#")) end++;
-  return [...lines.slice(0, at), ...fresh, ...lines.slice(end)].join("\n");
+  // Up to the next field. Remarks stay: also one between the items of a list, but not as a part of it.
+  let end = at + 1, last = at;
+  for (; end < lines.length && !KEY.test(lines[end]); end++) if (!lines[end].startsWith("#")) last = end;
+  const remarks = lines.slice(at + 1, last + 1).filter((l) => l.startsWith("#"));
+  return [...lines.slice(0, at), ...fresh, ...remarks, ...lines.slice(last + 1)].join("\n");
 }

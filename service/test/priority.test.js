@@ -2,9 +2,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openLinks, suggest } from "../src/hints.js";
+import { priority } from "../src/map.js";
 import { learn, together } from "../src/meaning.js";
+import { parseSettings } from "../src/note.js";
+import { changeSettings, readSettings } from "../src/save.js";
+import { STARTER } from "../src/starter.js";
 import { callTool } from "../src/tools.js";
-import { note, service } from "./fakes.js";
+import { SETTINGS, note, service } from "./fakes.js";
 
 /** A stand-in for the model: texts about the same theme get similar numbers. */
 const ai = { async run(_, { input, dimensions }) {
@@ -57,7 +61,7 @@ test("an excluded document is left out of searches, and is still there by name, 
   assert.deepEqual(await order("two"), ["Two"]);
   assert.match(await call("read_doc", { doc: "Two" }), /new roof/);
   assert.match(await call("find_docs", { connected_to: "Plans" }), /\[Two\]/);
-  assert.match(await call("find_docs", { search_priority: "excluded" }), /^1 document:\n- \[Two\]/);
+  assert.match(await call("find_docs", { search_priority: "excluded" }), /^1 document:\n\(The text below [^\n]*\)\n- \[Two\]/);
   assert.deepEqual(await order("shed", { search_priority: "excluded" }), ["Two"]);
   assert.match(await call("find_docs", { query: "gutters" }), /Nothing found[\s\S]*leave out 1 document, as the person wants/);
   assert.match(await call("find_docs", { type: "reference" }), /\[Two\]/, "lists show everything");
@@ -66,8 +70,8 @@ test("an excluded document is left out of searches, and is still there by name, 
   await call("create_doc", { docs: [{ type: "concept", title: "Hut", description: "A hut like a shed.", area: "home", body: "All about the hut in the yard." }] });
   await study();
   while ((await sv.session()).meta.suggest) await suggest(await sv.session({ ai }));
-  const { rows } = await openLinks(await sv.session(), 20);
-  assert.ok(rows.length && !rows.some((r) => r.dst === "reference/two.md"), JSON.stringify(rows));
+  const rows = await openLinks(await sv.session(), 20);
+  assert.ok(rows.length && !rows.some((r) => r.b.path === "reference/two.md"), JSON.stringify(rows));
 });
 
 test("an excluded confidential document is not announced, and stays closed", async () => {
@@ -77,7 +81,7 @@ test("an excluded confidential document is not announced, and stays closed", asy
   const text = await call("find_docs", { query: "lighthouse" });
   assert.ok(!text.includes("also match") && !text.includes("leave out"), text);
   assert.ok(!(await call("find_docs", { search_priority: "excluded" })).includes("Secret"));
-  assert.match(await set("Two", "first"), /NOT SAVED[\s\S]*search_priority "first" must be one of: higher, lower, excluded/);
+  assert.match(await set("Two", "first"), /NOT SAVED[\s\S]*search_priority "first" must be one of: higher, normal, lower, excluded/);
 });
 
 test("written by hand: capitals are fine, and an unknown word hides nothing and is listed as a problem", async () => {
@@ -87,7 +91,55 @@ test("written by hand: capitals are fine, and an unknown word hides nothing and 
   await call("find_docs"); await study();
   assert.deepEqual((await order("shed")).sort(), ["Three", "Two"]);
   assert.match(await call("find_docs", { problems: true }), /\[Two\][^\n]*\n {2}search_priority "never" must be one of/);
-  assert.match(await call("find_docs", { search_priority: "never" }), /must be one of: higher, lower, excluded/);
+  assert.match(await call("find_docs", { search_priority: "never" }), /must be one of: higher, normal, lower, excluded/);
+});
+
+test("a line in the settings moves a whole type, at once and without reading a document again", async () => {
+  const { sv, call, study, set, order } = await setup({ ...FILES, "concept/hut.md": note({ title: "Hut", body: "A shed is a small hut, and a garden with a shed needs a path to it, and light, and a lock." }) });
+  const owner = async (line) => {
+    const s = await sv.session({ app: undefined }), { text, version } = await readSettings(s);
+    return changeSettings(s, { text: `${text.split("\n## Search priority")[0]}\n## Search priority\n\n${line}\n`, version });
+  };
+  const normal = await order("shed");
+  assert.equal(normal.length, 4);
+  assert.notEqual(normal[0], "Hut");
+  const rows = () => JSON.stringify(sv.db.db.prepare("SELECT path, sha, updated, search_priority FROM documents ORDER BY path").all()), before = rows();
+  assert.match((await owner("Every type is normal.\n\n- **Reference**: Lower (for now)")).text, /^Your settings are saved\.\n\n[^\n]*Search priority: reference lower\./);
+  assert.equal((await order("shed"))[0], "Hut");
+  assert.match(await call("find_docs", { query: "shed" }), /\[One\][^\n]*search priority lower/);
+  assert.equal(rows(), before);
+
+  // What a document says itself comes first, also when that is "normal".
+  await owner("- reference: excluded");
+  assert.deepEqual(await order("shed"), ["Hut"]);
+  assert.match(await call("find_docs", { search_priority: "excluded" }), /^4 documents:/);
+  assert.match(await set("Two", "normal"), /^Saved/);
+  await study();
+  assert.deepEqual((await order("shed")).sort(), ["Hut", "Two"]);
+  assert.match(await call("find_docs", { search_priority: "normal" }), /^2 documents:/);
+  assert.match(await set("Two", null), /^Saved/);
+  await study();
+  assert.deepEqual(await order("shed"), ["Hut"]);
+
+  // A slip is named, and nothing changes. By hand on GitHub, only the clear lines count.
+  await assert.rejects(owner("- reference: low\n- recrod: lower"), /"- reference: low" is not clear[\s\S]*"recrod" is not a type\. Yours are: concept, /);
+  assert.deepEqual(await order("shed"), ["Hut"]);
+  sv.hub.push({ "_meta/settings.md": `${SETTINGS}\n## Search priority\n\n- reference: whatever\n- concept: excluded\n` });
+  assert.deepEqual((await order("shed")).sort(), ["One", "Three", "Two"]);
+  sv.hub.push({ "_meta/settings.md": SETTINGS });
+  await call("find_docs");
+  const after = await order("shed"); // "Two" was changed in between, so it may have moved up a place
+  assert.deepEqual([...after].sort(), [...normal].sort());
+  assert.notEqual(after[0], "Hut");
+});
+
+test("the settings a new person starts with leave every type as it is, and come before a type's own file", () => {
+  const { priorities, unclear } = parseSettings(STARTER["_meta/settings.md"]);
+  assert.deepEqual([priorities, unclear], [{}, []]);
+  const sql = (types, settings) => priority({ types, meta: { priorities: settings && JSON.stringify(settings) } });
+  assert.ok(!sql([], undefined).includes("d.type"));
+  assert.match(sql([{ name: "log", priority: "lower" }], undefined), /WHEN 'log' THEN 'lower'/);
+  assert.ok(!sql([{ name: "log", priority: "lower" }], { log: "normal" }).includes("d.type"));
 });
 
 test("an outdated document with a higher priority still comes lower, and an exact name always leads", () => {

@@ -1,11 +1,13 @@
 {
   "name": "2mem",
-  "version": "1.2.5",
+  "version": "2.0.4",
   "description": "Your own long-term memory for AI: documents in your private GitHub repository, served by your own free Cloudflare account.",
   "license": "MIT",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.23.0" },
+  "engines": {
+    "node": ">=22.23.0"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "cf build",

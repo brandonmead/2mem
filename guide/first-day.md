@@ -65,9 +65,12 @@ copy its answer into a chat with an AI that is connected, take out what you do n
 > Save the ones I approved to my 2mem. Search first, and add to a document that already exists instead of making a second one. Mark
 > what I decided and what you only suggested. Then show me the list of what you saved.
 
-**Already have files of your own?** Markdown files can go into your documents repository as they are: see
-[bringing in many files at once](use.md#bringing-in-many-files-at-once). For a Word or PDF file, give it to your AI and ask it to
-save what matters as a document.
+What you save about health or money is confidential from then on: your AI cannot read it until you let it ask for that, and then say yes.
+[How that works](use.md#confidential-documents).
+
+**Already have files of your own?** Give them to your AI and ask it to save what matters as documents. That works for Word, PDF and
+markdown files, and your AI puts each one where it belongs. For many markdown files, see
+[bringing in many files at once](use.md#bringing-in-many-files-at-once).
 
 ## Remind your AI to use it
 

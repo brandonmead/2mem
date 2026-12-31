@@ -1,5 +1,5 @@
 // The connection to the owner's private notes repository, through the owner's own GitHub App.
-import { setMeta } from "./store.js";
+import { setMeta, together } from "./store.js";
 
 const utf8 = new TextEncoder();
 const AGENT = "2mem-service";
@@ -102,6 +102,29 @@ export class GitHub {
     return (at < 0 ? list : list.slice(0, at)).some((c) => c.author?.login !== `${this.state.app.slug}[bot]`);
   }
 
+  /**
+   * Is there a save since that moment, in seconds, with this line in its message? "No" only when all of them were looked at:
+   * any answer that is not a list, and more saves than fit in five pages, is an error, for `didArrive` to take as not known.
+   */
+  async hasSaved(line, since) {
+    for (let page = 1; page <= 5; page++) {
+      const res = await this.call(`${this.base}/commits?sha=${encodeURIComponent(this.state.repo.branch)}&since=${new Date(since * 1000).toISOString()}&per_page=100&page=${page}`);
+      if (res.status === 409 && /empty/i.test(await res.text())) return false;
+      if (!res.ok) throw new GitHubError(`GitHub is not answering properly (${res.status}). Try again shortly.`, res.status);
+      const list = await res.json();
+      if (list.some((c) => c.commit.message.split("\n").includes(line))) return true;
+      if (list.length < 100) return false;
+    }
+    throw new GitHubError("There are too many saves to look through.", 503);
+  }
+
+  /** Has a save that came after the version `head` a line that begins like this? */
+  async savedAfter(head, start) {
+    const res = await this.call(`${this.base}/commits?sha=${encodeURIComponent(this.state.repo.branch)}&per_page=100`);
+    const list = res.ok ? await res.json() : [], at = list.findIndex((c) => c.sha === head);
+    return (at < 0 ? list : list.slice(0, at)).some((c) => c.commit.message.split("\n").some((l) => l.startsWith(start)));
+  }
+
   /** Every file at a version: path, sha and size. */
   async tree(head) {
     const res = await this.call(`${this.base}/git/trees/${head}?recursive=1`);
@@ -115,7 +138,7 @@ export class GitHub {
     const got = await res.json();
     if (got.errors?.length) {
       const text = got.errors.map((e) => e.message).join("; ");
-      if (got.errors.some((e) => e.type === "STALE_DATA") || /expected .*(branch|head).*(point|but)/i.test(text)) throw new MovedOn(text);
+      if (got.errors.some((e) => e.type === "STALE_DATA") || /expected .*(branch|head).*(point|but)|\bis at [0-9a-f]{7,} but expected [0-9a-f]{7,}/i.test(text)) throw new MovedOn(text);
       if (got.errors.some((e) => e.type === "RATE_LIMITED")) throw new GitHubError("GitHub asks us to slow down. Try again in a few minutes.", 429);
       throw new GitHubError(`GitHub refused: ${text.slice(0, 300)}`, 502);
     }
@@ -124,10 +147,16 @@ export class GitHub {
 
   /** Read several files at one version in a single request. Missing files come back as null. */
   async files(version, paths) {
-    if (!paths.length || !version) return paths.map(() => null);
-    const [owner, name] = this.state.repo.full.split("/");
+    return !paths.length || !version ? paths.map(() => null) : this.read(paths.map((path) => ({ version, path })));
+  }
+
+  /** Lists of files that are asked for at the same moment, whatever their versions, in one request. */
+  read = together(async (lists) => { const got = await this.filesAt(lists.flat()); return lists.map((l) => got.splice(0, l.length)); });
+
+  async filesAt(list) {
+    const [owner, name] = this.state.repo.full.split("/"), paths = list.map((f) => f.path);
     const vars = { owner, name };
-    const asks = paths.map((p, i) => { vars[`p${i}`] = `${version}:${p}`; return `f${i}: object(expression: $p${i}) { ... on Blob { oid text isTruncated isBinary } }`; });
+    const asks = list.map((f, i) => { vars[`p${i}`] = `${f.version}:${f.path}`; return `f${i}: object(expression: $p${i}) { ... on Blob { oid text isTruncated isBinary } }`; });
     const query = `query($owner: String!, $name: String!, ${paths.map((_, i) => `$p${i}: String!`).join(", ")}) { repository(owner: $owner, name: $name) { ${asks.join(" ")} } }`;
     const { repository } = await this.graphql(query, vars);
     if (!repository) throw new GitHubError("GitHub no longer lets this service reach the documents. The owner can reconnect it on the service page.", 404);
@@ -152,12 +181,16 @@ export class GitHub {
     return paths.map((_, i) => repository?.object?.[`d${i}`]?.nodes[0]?.committedDate ?? null);
   }
 
-  /** Save every change as one commit, or none of them. Throws MovedOn when `head` is no longer the newest. */
-  async commit({ head, title, detail, write = [], remove = [] }) {
+  /**
+   * Save every change as one commit, or none of them. Throws MovedOn when `head` is no longer the newest. `mark` is the line
+   * in `detail` by which this save is recognized, see `callLine` in check.js. Only a save that is whole carries it.
+   */
+  async commit({ head, title, detail, mark, write = [], remove = [] }) {
     if (!head) { // the very first save into an empty repository: one file makes the branch, the rest follow
       const [first, ...rest] = write;
-      const made = await this.firstFile(first.path, first.text, [title, detail].filter(Boolean).join("\n\n"));
-      return rest.length ? this.commit({ head: made, title, detail, write: rest }) : made;
+      const said = rest.length ? detail.split("\n\n").filter((l) => l !== mark).join("\n\n") : detail;
+      const made = await this.firstFile(first.path, first.text, [title, said].filter(Boolean).join("\n\n"));
+      return rest.length ? this.commit({ head: made, title, detail, mark, write: rest }) : made;
     }
     const data = await this.graphql(
       "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",

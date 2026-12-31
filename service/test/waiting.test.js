@@ -1,55 +1,15 @@
 // A whole day with the allowance used up: several AIs send changes, and 2mem saves them after midnight UTC. Everything
 // here goes through the real sign-in and the real schedule; only Cloudflare's storages and GitHub are stand-ins.
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
-import { registerHooks } from "node:module";
 import test from "node:test";
-import { SignInStore, setMeta, sha256, sweep } from "../src/store.js";
-import { FakeKV, PEM, note, service } from "./fakes.js";
+import { sweep } from "../src/store.js";
+import { note } from "./fakes.js";
+import { setup, worker } from "./setup.js";
 
-// The sign-in library asks for a part of Cloudflare that Node does not have. Nothing here uses it.
-registerHooks({
-  resolve: (name, context, next) => (name === "cloudflare:workers" ? { url: "data:text/javascript,export class WorkerEntrypoint {}; export const env = {};", shortCircuit: true } : next(name, context)),
-});
-const { default: worker } = await import("../src/index.js");
-
-const HOME = "https://my.example.com";
-const LIMIT = new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.");
 const doc = (title, body, more = {}) => ({ type: "concept", title, description: `About ${title}.`, area: "home", body, ...more });
 const create = (...docs) => ({ docs, reason: "Claude Opus 5.5, Mac Desktop App, session 1234abcd: plans" });
 const append = (name, text) => ({ changes: [{ doc: name, edits: [{ op: "append", text }] }] });
 
-/** A 2mem with documents, a day that can run out, and AIs that connect the way they really do. */
-async function setup(files = {}) {
-  const sv = await service(files), kv = new FakeKV(), day = { over: false, at: Infinity };
-  globalThis.fetch = sv.hub.fetcher;
-  await sv.db.batch([setMeta(sv.db, "app", { id: 1, slug: "2mem-test", clientId: "Iv1.test", clientSecret: "s3cret", pem: PEM, owner: { id: 42, login: "owner" } }),
-    setMeta(sv.db, "repo", { id: 7, full: sv.hub.full, branch: "main", installation: 5 }), setMeta(sv.db, "welcomed", "yes"), setMeta(sv.db, "first", { path: "concept/x.md", title: "X" }), sv.db.prepare("DELETE FROM apps")]);
-  await new SignInStore(sv.db).put(`session:${await sha256("me")}`, "42", { expirationTtl: 86400 });
-  // `day.at`: the allowance runs out after so many more visits to the database.
-  const spent = () => day.over || --day.at < 0;
-  const guard = (st) => ({ bind: (...a) => guard(st.bind(...a)), exec: () => st.exec(), ...Object.fromEntries(["run", "all", "first"].map((k) => [k, async () => { if (spent()) throw LIMIT; return st[k](); }])) });
-  const DB = { prepare: (sql) => guard(sv.db.prepare(sql)), batch: async (all) => { if (spent()) throw LIMIT; return sv.db.batch(all); } };
-  const env = { DB, WAITING: kv };
-  const ask = (path, init = {}) => worker.fetch(new Request(HOME + path, init), env, { waitUntil() {}, props: {} });
-  const page = async (path, form) => { const r = await ask(path, { redirect: "manual", headers: { Cookie: "__Host-2mem=me", ...(form ? { Origin: HOME, "Content-Type": "application/x-www-form-urlencoded" } : {}) }, ...(form ? { method: "POST", body: new URLSearchParams(form).toString() } : {}) }); return { status: r.status, text: await r.text(), to: r.headers.get("location"), cookie: r.headers.get("set-cookie") }; };
-  const connect = async (name) => {
-    const back = `https://${name.toLowerCase()}.example/back`, verifier = randomBytes(32).toString("base64url");
-    const { client_id } = await (await ask("/oauth/register", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: [back], token_endpoint_auth_method: "none" }) })).json();
-    const path = `/authorize?${new URLSearchParams({ response_type: "code", client_id, redirect_uri: back, state: "s", scope: "notes", resource: `${HOME}/mcp`, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" })}`;
-    const shown = await page(path), handle = /name="handle" value="([^"]*)"/.exec(shown.text)[1].replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n));
-    const r = await ask(path, { method: "POST", redirect: "manual", headers: { Cookie: `__Host-2mem=me; ${shown.cookie.split(";")[0]}`, Origin: HOME, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ handle, decision: "approve" }).toString() });
-    const code = new URL(r.headers.get("location")).searchParams.get("code");
-    const got = await (await ask("/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, client_id, redirect_uri: back, code_verifier: verifier, resource: `${HOME}/mcp` }).toString() })).json();
-    const use = async (tool, args) => { const { result } = await (await ask("/mcp", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${got.access_token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }) })).json(); return { text: result.content[0].text, error: !!result.isError }; };
-    return { use, token: got, id: (await sv.db.prepare("SELECT id FROM apps WHERE name = ?").bind(name).first()).id };
-  };
-  const tick = (minute, hour = 0) => worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 21, hour, minute) }, env);
-  const night = async (minutes = 9) => { day.over = false; day.at = Infinity; for (let m = 0; m < minutes; m++) await tick(m); };
-  const rows = async () => (await sv.db.prepare("SELECT state, count(*) AS n FROM asks GROUP BY state").all()).results.map((r) => `${r.n} ${r.state}`).sort().join(", ");
-  const meta = async (k) => (await sv.db.prepare("SELECT v FROM meta WHERE k = ?").bind(k).first())?.v;
-  return { ...sv, kv, day, env, ask, page, connect, tick, night, rows, meta };
-}
 const titles = (t) => [...t.hub.now.files.keys()].filter((p) => p.startsWith("concept/")).sort();
 
 test("changes from two AIs wait, and are saved after midnight in the order they were sent", async () => {
@@ -78,7 +38,7 @@ test("changes from two AIs wait, and are saved after midnight in the order they 
   assert.match(text, /Beans\.\s+Peas\./);
   assert.match(t.hub.text("concept/shed.md"), /Blue\.\s+Red door\./);
   const made = t.hub.commits.at(-3).message;
-  assert.match(made, /session 1234abcd: plans\n\nSent 20\d\d-[^,]*Z, while 2mem was paused\n\nAI: Claude$/);
+  assert.match(made, /session 1234abcd: plans\n\nCall [0-9a-f]{12} \d+\n\nSent 20\d\d-[^,]*Z, while 2mem was paused\n\nAI: Claude$/);
   assert.match(t.hub.commits.at(-2).message, /AI: Gemini$/);
   assert.equal(t.kv.of("change:").length, 0);
   assert.equal(await t.rows(), "3 done");
@@ -109,7 +69,10 @@ test("two chats made a document with the same name: both are kept, and the parts
   assert.match(home.text, /Saved under another name: &#34;Trip \(20/);
   const link = /\/waiting\/\w+/.exec(home.text)[0], left = await t.page(link);
   assert.match(left.text, /Sent by Claude[\s\S]*There are two documents it could mean[\s\S]*value: draft/);
-  assert.equal((await t.page(link, { x: 1 })).to, "/");
+  // It can be the only copy, so it is asked once more.
+  assert.match((await t.page(link, { x: 1 })).text, /Throw it away\?[\s\S]*can be the only copy/);
+  assert.match((await t.page("/")).text, /\/waiting\//);
+  assert.equal((await t.page(link, { sure: "yes" })).to, "/");
   assert.ok(!(await t.page("/")).text.includes("/waiting/"));
 });
 
@@ -117,7 +80,8 @@ test("what a check refuses keeps its text, and the next AI says so", async () =>
   const t = await setup({ "concept/shed.md": note({ title: "Shed", body: "Blue." }), "concept/gift.md": note({ title: "Gift", more: "confidential: true\n", body: "A kite." }) });
   const claude = await t.connect("Claude");
   t.day.over = true;
-  const wrong = await claude.use("create_doc", { docs: [{ type: "poem", title: "X", description: "Y", body: "Z" }] });
+  // The person's own types cannot be read while paused, so only a missing type is refused at once.
+  const wrong = await claude.use("create_doc", { docs: [{ title: "X", description: "Y", body: "Z" }] });
   assert.ok(wrong.error);
   assert.match(wrong.text, /^NOT SAVED, and not set aside\. Document 1: "type" must be one of/);
   await claude.use("update_doc", { changes: [{ doc: "Shed", edits: [{ op: "replace", find: "Green.", with: "Yellow." }] }], reason: "colour" });
@@ -150,7 +114,7 @@ test("an AI keeps the view it had, and one that was disconnected saves nothing",
   await claude.use("update_doc", append("Gift", "And a ball."));
   await gemini.use("create_doc", create(doc("Roof", "Leaks.")));
   t.day.over = false;
-  await t.page("/apps", { id: gemini.id, do: "disconnect" });
+  await t.page("/apps", { id: gemini.id, do: "disconnect", sure: "yes" });
   assert.equal(t.kv.of("token:").length, 1, "its copy is gone too");
   t.day.over = true;
   assert.match((await gemini.use("create_doc", create(doc("Wall", "Wet.")))).text, /^NOT SAVED\. 2mem is paused/);
@@ -182,16 +146,34 @@ test("cut off at any moment: saved once, never lost, never twice", async () => {
   }
 });
 
+test("a document of the person's own type waits like any other, and is saved with its own fields", async () => {
+  const PLANT = "---\ntype: plant\ndescription: how do I care for this plant\nfields:\n  - {name: planted, kind: date, required: true}\n  - {name: light, values: [sun, shade]}\nstates: [seed, growing]\n---\n\nPlants.\n";
+  const t = await setup({ "_meta/types/plant.md": PLANT });
+  const claude = await t.connect("Claude");
+  await claude.use("find_docs", {});
+  t.day.over = true;
+  const mint = (light) => create({ type: "plant", title: `Mint ${light}`, description: "A herb.", area: "home", body: "Grows everywhere.", fields: { planted: "2026-05-01", light } });
+  assert.match((await claude.use("create_doc", mint("shade"))).text, /^WAITING/);
+  assert.match((await claude.use("create_doc", mint("moonlight"))).text, /^WAITING/, "its own fields are checked when it is saved");
+  await t.night();
+  const saved = t.hub.text("plant/mint-shade.md");
+  assert.match(saved, /^planted: "?2026-05-01"?$/m);
+  assert.match(saved, /^light: shade$/m);
+  assert.equal(t.hub.text("plant/mint-moonlight.md"), undefined);
+  assert.equal(await t.rows(), "1 done, 1 unsaved");
+});
+
 test("runs cut off by a used-up allowance are not reported as stuck the next day", async () => {
   const t = await setup({ "concept/log.md": note({ title: "Log", body: "Start." }) });
   await t.connect("Claude");
   const run = (day, hour, minute) => worker.scheduled({ scheduledTime: Date.UTC(2026, 11, day, hour, minute) }, t.env).catch(() => {});
   // A whole run, to count its visits to the database; then the afternoon of the 20th, where each hourly run is cut off
   // by the allowance just before it ends.
-  await run(19, 13, 17);
+  for (const h of [10, 11, 12, 13]) await run(19, h, 17); // what is only done now and then is out of the way
   t.day.at = 1e6; await run(19, 14, 17);
   const visits = 1e6 - t.day.at;
-  for (const h of [13, 14, 15, 16, 17]) { t.day.at = visits - 1; await run(20, h, 17); }
+  // The very last visit only counts what was used.
+  for (const h of [13, 14, 15, 16, 17]) { t.day.at = visits - 2; await run(20, h, 17); }
   assert.equal(JSON.parse(await t.meta("rest")).n, 5, "the runs did count that day: the next one would report it");
   t.day.at = Infinity;
   await run(21, 0, 17);

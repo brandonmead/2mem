@@ -19,4 +19,5 @@ This replaces step 2 of [the setup](setup.md), with a few more presses. The othe
 5. When it is finished, press the address that ends in `workers.dev`, and go on with
    [step 3](setup.md#3-connect-your-documents).
 
-To update later, open your copy on GitHub and press **Sync fork**.
+To update later, open your copy on GitHub and press **Sync fork**. Do not add the update button that other pages mention: it
+would break this copy.

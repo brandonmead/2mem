@@ -1,8 +1,9 @@
 // The map: a D1 database that can always be rebuilt from the notes, plus this service's own records
 // (its GitHub connection, the connected AIs, sign-ins and questions waiting for the owner).
 import pkg from "../package.json" with { type: "json" };
+import { TYPES } from "./note.js";
 
-const SCHEMA = 6;
+const SCHEMA = 10;
 
 // What every document was like at the last check: which version, and how much text. `closed` is about confidential ones.
 const BASELINE = "CREATE TABLE IF NOT EXISTS baseline (path TEXT PRIMARY KEY, sha TEXT NOT NULL, title TEXT NOT NULL, closed INTEGER NOT NULL, chars INTEGER NOT NULL) WITHOUT ROWID";
@@ -18,6 +19,8 @@ const TABLES = [
   `CREATE INDEX IF NOT EXISTS documents_id ON documents (id)`,
   `CREATE TABLE IF NOT EXISTS tags (tag TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (tag, path)) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS tags_path ON tags (path)`,
+  // The fields that only one type of document has, such as the day a task was promised for.
+  `CREATE TABLE IF NOT EXISTS facts (path TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (path, name)) WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS names (key TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, first TEXT NOT NULL, PRIMARY KEY (key, path)) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS names_first ON names (first)`,
   `CREATE INDEX IF NOT EXISTS names_path ON names (path)`,
@@ -35,16 +38,23 @@ const TABLES = [
      INSERT INTO words (words, rowid, title, heading, extra, text) VALUES ('delete', old.id, old.title, old.heading, old.extra, old.text);
      INSERT INTO words (rowid, title, heading, extra, text) VALUES (new.id, new.title, new.heading, new.extra, new.text); END`,
   // What each piece of a note means, as numbers, and a rough copy for a quick first look. One row for a whole note keeps searching fast.
-  `CREATE TABLE IF NOT EXISTS meanings (path TEXT PRIMARY KEY, sha TEXT NOT NULL, marks TEXT NOT NULL, v TEXT NOT NULL, rough TEXT) WITHOUT ROWID`,
+  // `compared`: the version that was last compared with the other documents, see upkeep.js.
+  `CREATE TABLE IF NOT EXISTS meanings (path TEXT PRIMARY KEY, sha TEXT NOT NULL, marks TEXT NOT NULL, v TEXT NOT NULL, rough TEXT, compared TEXT NOT NULL DEFAULT '') WITHOUT ROWID`,
+  // The searches of the last 30 days: the first ten results, and which of them was opened. For upkeep, and only for that. The number is the time.
+  `CREATE TABLE IF NOT EXISTS asked (id INTEGER PRIMARY KEY, app TEXT NOT NULL, words TEXT NOT NULL, query TEXT NOT NULL, found TEXT NOT NULL, good INTEGER NOT NULL, opened TEXT NOT NULL DEFAULT '')`,
   // New text in which the background work still has to look for possible links.
   `CREATE TABLE IF NOT EXISTS hints (path TEXT PRIMARY KEY, text TEXT NOT NULL, fresh INTEGER NOT NULL) WITHOUT ROWID`,
   // What it found. An open one stays until the link is made, or until the owner says it is not needed, which is remembered.
   `CREATE TABLE IF NOT EXISTS possible (src TEXT NOT NULL, dst TEXT NOT NULL, why TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (src, dst)) WITHOUT ROWID`,
-  // The connected AIs. `confidential` is the owner's switch; `open_until` is the hour they allowed.
+  // The connected AIs. `confidential` is the owner's switch; `open_until` is the hour they allowed. One that works alone has
+  // a name in `agent`, can be paused, and the owner may want to hear when it was silent for so many days (`quiet`).
   `CREATE TABLE IF NOT EXISTS apps (id TEXT PRIMARY KEY, client TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL, confidential INTEGER NOT NULL DEFAULT 0,
-     open_until INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL) WITHOUT ROWID`,
+     open_until INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, agent TEXT NOT NULL DEFAULT '', paused INTEGER NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0,
+     heard INTEGER NOT NULL DEFAULT 0, hour INTEGER NOT NULL DEFAULT 0, calls INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+  // What happened, while the ledger is on. The number of a row is its time, in thousandths of a second. See events.js.
+  `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, who TEXT NOT NULL, what TEXT NOT NULL, title TEXT NOT NULL, why TEXT NOT NULL, closed INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 1)`,
   `CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, app TEXT NOT NULL, kind TEXT NOT NULL, print TEXT NOT NULL, title TEXT NOT NULL,
-     detail TEXT NOT NULL, args TEXT NOT NULL, shas TEXT NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID`,
+     detail TEXT NOT NULL, args TEXT NOT NULL, shas TEXT NOT NULL, state TEXT NOT NULL, result TEXT NOT NULL, created INTEGER NOT NULL, strict INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
   // Sign-in records. Keys that could be used to sign in are stored only as hashes.
   `CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, expires INTEGER) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS kv_expires ON kv (expires) WHERE expires IS NOT NULL`,
@@ -58,15 +68,41 @@ const TABLES = [
  */
 export const refreshBaseline = (db) => [
   db.prepare("DELETE FROM baseline WHERE path NOT IN (SELECT path FROM documents)"),
-  db.prepare(`INSERT INTO baseline (path, sha, title, closed, chars) SELECT d.path, d.sha, d.title,
-      d.confidential = 1 OR d.area IN (SELECT value ->> 'name' FROM json_each(coalesce((SELECT v FROM meta WHERE k = 'areas'), '[]')) WHERE value ->> 'confidential'), coalesce(x.chars, 0)
-    FROM documents d LEFT JOIN (SELECT path, sum(length(text)) AS chars FROM sections GROUP BY path) x ON x.path = d.path WHERE true
-    ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, title = excluded.title, closed = excluded.closed, chars = excluded.chars WHERE baseline.sha <> excluded.sha AND excluded.sha <> ''`),
+  db.prepare(BASELINE_NOW("(SELECT path, sum(length(text)) AS chars FROM sections GROUP BY path) x ON x.path = d.path WHERE true")),
 ];
+const BASELINE_NOW = (from) => `INSERT INTO baseline (path, sha, title, closed, chars) SELECT d.path, d.sha, d.title,
+      d.confidential = 1 OR d.area IN (SELECT value ->> 'name' FROM json_each(coalesce((SELECT v FROM meta WHERE k = 'areas'), '[]')) WHERE value ->> 'confidential'), coalesce(x.chars, 0)
+    FROM documents d LEFT JOIN ${from}
+    ON CONFLICT (path) DO UPDATE SET sha = excluded.sha, title = excluded.title, closed = excluded.closed, chars = excluded.chars WHERE baseline.sha <> excluded.sha AND excluded.sha <> ''`;
+/**
+ * The same for one document, between two checks: when it is new or finished, and when it was made shorter with the owner's yes
+ * or on GitHub. `shorter`: only when that is so. Reads and writes a few rows.
+ */
+export const baselineOf = (db, path, { shorter = false } = {}) => db.prepare(BASELINE_NOW(`(SELECT ?1 AS path, sum(length(text)) AS chars FROM sections WHERE path = ?1) x ON true WHERE d.path = ?1${shorter ? " AND EXISTS (SELECT 1 FROM baseline b WHERE b.path = ?1 AND b.chars > x.chars)" : ""}`)).bind(path);
+
+export function isNewer(a, b) {
+  const [x, y] = [a, b].map((v) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v ?? "")?.slice(1).map(Number));
+  if (!x || !y) return false;
+  const i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
+/** What is known of an update. A second copy, because an older version that still answers for a while writes its own over the first. */
+export const setUpgrade = (db, u) => [setMeta(db, "upgrade", u), setMeta(db, "upgrade_own", u)];
 
 /** The first moment of another version, before it changes anything: what is there, and the last save before it. */
 const beforeUpdate = (db, meta) => [db.prepare(BASELINE), ...refreshBaseline(db),
-  setMeta(db, "upgrade", { from: meta.version === pkg.version ? "" : meta.version ?? "", to: pkg.version, head: meta.head ?? "", at: Math.floor(Date.now() / 1000), state: "waiting" })];
+  ...setUpgrade(db, { from: meta.version === pkg.version ? "" : meta.version ?? "", to: pkg.version, head: meta.head ?? "", at: Math.floor(Date.now() / 1000), state: "waiting" })];
+
+const OVERLAP = 1800;
+/**
+ * While Cloudflare puts an update in place, the old and the new program answer in turns for some minutes. The old one takes
+ * that for an update from the new one to itself. Then this gives back what the new one wrote down, and nothing starts again.
+ */
+function ownRecord(meta) {
+  const u = JSON.parse(meta.upgrade ?? "null"), own = JSON.parse(meta.upgrade_own ?? "null");
+  return u?.from === pkg.version && isNewer(pkg.version, u.to) && u.at > Date.now() / 1000 - OVERLAP && own?.to === pkg.version ? own : null;
+}
 
 // What an update changes in a database that is already in use. Nothing in it is thrown away.
 const CHANGES = {
@@ -74,6 +110,13 @@ const CHANGES = {
   // The background work fills the new column, a few notes at a time, and then removes this reminder.
   3: ["ALTER TABLE meanings ADD COLUMN rough TEXT", "UPDATE meanings SET rough = NULL WHERE rough IS NOT NULL", "INSERT INTO meta (k, v) VALUES ('roughen', 'yes') ON CONFLICT (k) DO NOTHING"],
   6: ["ALTER TABLE documents ADD COLUMN search_priority TEXT NOT NULL DEFAULT ''"],
+  // Documents of the owner's own types are read once more, for the fields only those have.
+  7: [`UPDATE documents SET sha = '' WHERE type NOT IN (${Object.keys(TYPES).map((t) => `'${t}'`).join(", ")})`],
+  // Nobody knows when the AIs that are there called last, so that is counted from now on.
+  8: ["ALTER TABLE apps ADD COLUMN agent TEXT NOT NULL DEFAULT ''", "ALTER TABLE apps ADD COLUMN paused INTEGER NOT NULL DEFAULT 0", "ALTER TABLE apps ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE apps ADD COLUMN heard INTEGER NOT NULL DEFAULT 0", "UPDATE apps SET heard = unixepoch() WHERE heard = 0", "ALTER TABLE asks ADD COLUMN strict INTEGER NOT NULL DEFAULT 0"],
+  9: ["ALTER TABLE apps ADD COLUMN hour INTEGER NOT NULL DEFAULT 0", "ALTER TABLE apps ADD COLUMN calls INTEGER NOT NULL DEFAULT 0"],
+  10: ["ALTER TABLE meanings ADD COLUMN compared TEXT NOT NULL DEFAULT ''"],
 };
 
 /** Everything in `meta`, creating the tables the first time. */
@@ -85,15 +128,17 @@ export async function loadMeta(db) {
   }
   if (Number(meta.schema) !== SCHEMA || meta.version !== pkg.version) {
     // While an update is going on, the old and the new program can take turns. What was written down first is what counts.
-    const u = meta.upgrade && JSON.parse(meta.upgrade);
-    if ((meta.repo || meta.head) && !(u?.to === pkg.version && u.state === "waiting")) await db.batch(beforeUpdate(db, meta));
+    const u = meta.upgrade && JSON.parse(meta.upgrade), own = ownRecord(meta);
+    if (own) await setMeta(db, "upgrade", own).run();
+    else if ((meta.repo || meta.head) && !(u?.to === pkg.version && u.state === "waiting")) await db.batch(beforeUpdate(db, meta));
     const steps = meta.schema ? Object.entries(CHANGES).filter(([to]) => to > Number(meta.schema)).flatMap(([, sql]) => sql) : [];
     for (const sql of steps) try { await db.prepare(sql).run(); } catch (e) {
       // The column is there already when two requests arrive at the same moment, or when an earlier version of 2mem was
       // put back for a while. A table that is missing is made below.
       if (!/duplicate column|no such table/i.test(String(e?.message))) throw e;
     }
-    await db.batch(TABLES.map((sql) => db.prepare(sql)));
+    // A version before 1.3.0 left out the documents of the owner's own types, so after one the library is compared again.
+    await db.batch([...TABLES.map((sql) => db.prepare(sql)), ...(meta.types && meta.version !== pkg.version ? [setMeta(db, "head", null)] : [])]);
     meta = await read();
   }
   return meta;
@@ -105,9 +150,44 @@ export async function loadWith(db, other) {
   return { meta: Object.fromEntries(meta.results.map((r) => [r.k, r.v])), row: more.results[0] ?? null };
 }
 
+/**
+ * What is asked for at the same moment becomes one visit or request, because Cloudflare allows only 50 of each in one run.
+ * `run` gets everything that was asked for, and returns an answer to each.
+ */
+export function together(run) {
+  let waiting = null;
+  const go = async () => {
+    const all = waiting; waiting = null;
+    try { const got = await run(all.map((x) => x.what)); all.forEach((x, i) => x.yes(got[i])); } catch (e) { for (const x of all) x.no(e); }
+  };
+  return (what) => new Promise((yes, no) => {
+    if (!waiting) { waiting = []; queueMicrotask(go); }
+    waiting.push({ what, yes, no });
+  });
+}
+
 export const setMeta = (db, k, v) => (v === null
   ? db.prepare("DELETE FROM meta WHERE k = ?").bind(k)
   : db.prepare("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(k, typeof v === "string" ? v : JSON.stringify(v)));
+
+/**
+ * What the owner said yes to and is being carried out, or has to be tried again, in `meta`: { id: { from, since, at, tries } }.
+ * A run can be cut off without a word, and then only this says when it began. Written in one step with the state itself.
+ */
+export const setWorking = (db, id, work, state) => db.prepare(`INSERT INTO meta (k, v) SELECT 'working', json_object(?1, json(?2)) WHERE EXISTS (SELECT 1 FROM asks WHERE id = ?1 AND state = ?3)
+  ON CONFLICT (k) DO UPDATE SET v = json_set(v, '$."' || ?1 || '"', json(?2))`).bind(id, JSON.stringify(work), state);
+export const endWorking = (db, id) => [db.prepare(`UPDATE meta SET v = json_remove(v, '$."' || ? || '"') WHERE k = 'working'`).bind(id), db.prepare("DELETE FROM meta WHERE k = 'working' AND v = '{}'")];
+
+const MOST_NO = 300;
+/**
+ * What the owner refused of what 2mem itself suggested: the `print` of each, which names the kind and the documents. The rows
+ * say it too, but an older version of 2mem that is put back for a while deletes those after a week.
+ */
+export const rememberNo = (db, prints) => db.batch(prints.map((p) => db.prepare(`INSERT INTO meta (k, v) VALUES ('upkeep_no', json_array(?1))
+  ON CONFLICT (k) DO UPDATE SET v = json_insert(CASE WHEN json_array_length(v) >= ${MOST_NO} THEN json_remove(v, '$[0]') ELSE v END, '$[#]', ?1)`).bind(p)));
+
+/** Something to tell the person once, after what waits to be told already. */
+export const addNews = (db, text) => db.prepare("INSERT INTO meta (k, v) VALUES ('news', ?) ON CONFLICT (k) DO UPDATE SET v = v || ' ' || excluded.v").bind(text);
 
 /**
  * Move the map from one version of the notes to the next. The first statement fails, and so undoes
@@ -158,12 +238,23 @@ export class SignInStore {
   }
 }
 
+/** How long a suggestion of an agent waits for an answer, and how long a "no" to it is remembered. */
+export const AGENT_LIFE = 30 * 86400;
+/** What stands in the place of a connected AI when 2mem itself suggests something, see upkeep.js. */
+export const UPKEEP = "upkeep";
+
 /** Daily tidying: old sign-ins, old questions, and apps that introduced themselves but were never connected. */
 export const sweep = (db, now = Math.floor(Date.now() / 1000)) => db.batch([
   db.prepare("DELETE FROM kv WHERE expires IS NOT NULL AND expires <= ?").bind(now),
   db.prepare("DELETE FROM kv WHERE k >= 'client:' AND k < 'client;' AND v ->> '$.registrationDate' < ? AND substr(k, 8) NOT IN (SELECT client FROM apps)").bind(now - 86400),
   // What waited and could not be saved stays until the owner throws it away: it can be the only copy.
-  db.prepare("DELETE FROM asks WHERE created < ? AND state NOT IN ('queued', 'unsaved')").bind(now - 7 * 86400),
+  // What an agent suggested, and the answer to it, counts for longer. What 2mem suggested waits for an answer, and a "no" to it is kept.
+  db.prepare(`DELETE FROM asks WHERE created < CASE WHEN app = '${UPKEEP}' THEN ?3 WHEN app IN (SELECT id FROM apps WHERE agent <> '') THEN ?1 ELSE ?2 END AND state NOT IN ('queued', 'unsaved')
+    AND NOT (app = '${UPKEEP}' AND state IN ('suggested', 'accepted', 'declined'))`).bind(now - AGENT_LIFE, now - 7 * 86400, now - 90 * 86400),
+  // The message about a question goes with the question, see `questionKey` in check.js. One waits for a day.
+  db.prepare(`UPDATE meta SET v = json_set(v, '$.items', (SELECT json_group_array(json(value)) FROM json_each(meta.v, '$.items') WHERE value ->> 'key' NOT LIKE 'question %'
+    OR EXISTS (SELECT 1 FROM asks a WHERE a.id = substr(value ->> 'key', 10) AND a.state IN ('waiting', 'working') AND a.created > ?))) WHERE k = 'findings' AND instr(v, '"question ') > 0`).bind(now - 86400),
+  db.prepare("DELETE FROM meta WHERE k = 'findings' AND json_array_length(v, '$.items') = 0"),
 ]);
 
 export async function sha256(text) {

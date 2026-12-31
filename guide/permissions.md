@@ -7,26 +7,37 @@ ask you before it uses 2mem.
 
 | Permission | What it does | Does 2mem ask you? |
 |---|---|---|
-| **Find documents** | Searches and lists your documents | Only for confidential documents |
-| **Read document** | Opens a document, its history or an earlier version | Only for confidential documents |
+| **Find documents** | Searches and lists your documents | Only for confidential documents, and only if you let that AI ask |
+| **Read document** | Opens a document, its history or an earlier version | The same |
 | **Create document** | Adds one or more new documents | No |
-| **Update document** | Changes, renames, restores or locks documents | Yes, for removing a large part, for your settings, for texts kept word for word, and for changing or unlocking a locked document |
+| **Save record** | Adds and changes tasks, assignments and records of the other [objects](objects.md), once you have switched those on. It cannot make or change a document | For giving an approval or a grant, for a step your own rules keep for you, and in the same cases as Update document |
+| **Update document** | Changes, renames, restores or locks documents | Yes, for removing a large part, for texts kept word for word, and for changing or unlocking a locked document. Your settings and your own document types it cannot change at all |
 | **Delete document** | Deletes one document. It stays in the history | Always |
 
 When 2mem asks, you answer on your own 2mem page. An AI cannot answer for you, whatever you choose in its app.
+
+An AI may ask for [confidential documents](use.md#confidential-documents) only after you press **Let it ask me** next to it on your 2mem
+page. Until then it only says that it may not read them.
+
+An AI that works without you, such as one that runs every night, can get less: see [Agents](agents.md).
 
 ## Three setups to choose from
 
 The choice is yours, and you can change it at any time. These are the names Claude uses; other AIs have similar ones.
 
-| | Find and read | Update | Create | Delete |
-|---|---|---|---|---|
-| **Easy** | Always allow | Always allow | Always allow | Always ask |
-| **Balanced** (what we recommend) | Always allow | Needs approval | Always ask | Always ask |
-| **Careful** | Always ask | Always ask | Always ask | Blocked |
+| | Find and read | Save record | Update document | Create document | Delete |
+|---|---|---|---|---|---|
+| **Easy** | Always allow | Always allow | Always allow | Always allow | Always ask |
+| **Balanced** (what we recommend) | Always allow | Always allow | Needs approval | Always ask | Always ask |
+| **Careful** | Always ask | Always ask | Always ask | Always ask | Blocked |
 
-Why balanced? Finding and reading changes nothing. An update can always be undone. A new document, with new tags, is where a
-collection slowly becomes untidy, so it is worth a look every time.
+Why balanced? Finding and reading changes nothing. A task is a short record that you finish or drop, so writing one down, or
+saying that it is done, should not take a question. An update can always be undone. A new document, with new tags, is where a collection slowly becomes untidy, so it is
+worth a look every time.
+
+**Save record** is new in version 2.0.3. You do not see it? Refresh the tools in the settings of the connector, or disconnect 2mem and
+connect it again. That can set the permissions of all tools back, so check them afterward.
+An AI that still has the old list makes tasks with **Create document**, and changes them with **Update document**.
 
 ## How to change it in your AI
 
@@ -34,8 +45,8 @@ These companies change their menus now and then. If yours looks different, follo
 
 ### Claude
 
-1. Open **Customize**, then **Connectors**, and choose **2mem**.
-2. Open **Permissions**.
+1. Open **Customize**, then **Connectors**, and choose your **2mem** connector.
+2. Open the **Tool permissions** tab.
 3. For each tool, make your choice:
 
 | Choice | What it means |
@@ -61,7 +72,7 @@ To stop Gemini from using 2mem, open **Settings**, then **Connected Apps**, and 
 
 Not tested with 2mem yet.
 
-1. Open **Settings**, then **Plugins**, and choose **2mem**.
+1. Open **Settings**, then **Plugins**, and choose your **2mem** plugin.
 2. Under **Permission**, choose how often it asks. **Always ask** is the strictest. Without a choice, ChatGPT allows what it
    considers low risk.
 
@@ -90,4 +101,4 @@ need fixing?".
 
 ## To take everything back
 
-Open your 2mem page and press **Disconnect** next to the AI. It loses access at once.
+Open **AIs** on your 2mem page and press **Disconnect** next to the AI. It loses access at once.
