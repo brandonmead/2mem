@@ -4,7 +4,7 @@ import { GitHub, GitHubError, appToken } from "./github.js";
 import { SETTINGS_PATH, keepClosed, parseSettings } from "./note.js";
 import * as P from "./pages.js";
 import { STARTER } from "./starter.js";
-import { SignInStore, secret, setMeta, sha256 } from "./store.js";
+import { SignInStore, UPKEEP, secret, setMeta, sha256 } from "./store.js";
 
 const SESSION = "__Host-2mem", TRIP = "__Host-2mem-trip";
 const SESSION_DAYS = 14;
@@ -16,6 +16,14 @@ const cookie = (request, name) => {
 };
 const go = (to, headers = {}) => new Response(null, { status: 303, headers: { Location: to, "Cache-Control": "no-store", ...headers } });
 export const redirect = go;
+
+/** Back to the owner's page, which then says once what was done. The browser brings the words, so nothing has to be written down. */
+const SAID = "__Host-2mem-said";
+export const say = (text, to = "/") => go(to, { "Set-Cookie": `${SAID}=${b64(text.slice(0, 700))}; ${FLAGS}; Max-Age=120` });
+export function said(ctx) {
+  try { return unb64(cookie(ctx.request, SAID)); } catch { return ""; }
+}
+export const saidOnce = { "Set-Cookie": `${SAID}=; ${FLAGS}; Max-Age=0` };
 
 /** A change is only accepted from this service's own pages. */
 export const ownForm = (request, origin) => request.headers.get("origin") === origin;
@@ -70,7 +78,9 @@ export async function afterSignIn(ctx) {
   if (!token) return P.message("That did not work", "GitHub did not confirm the sign-in.", { status: 400, again: "/sign-in?to=/" });
   const me = await ctx.fetcher(`${ctx.api}/user`, { headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "User-Agent": "2mem-service" } });
   if (!me.ok || (await me.json()).id !== app.owner.id) {
-    return P.message("This is not your 2mem", "It belongs to another GitHub account. If it should be yours, sign in to that account on GitHub first, or delete this service in Cloudflare and set it up again.", { status: 403 });
+    // In a team everybody sees everybody's connectors, so this is often somebody who pressed Connect on a colleague's.
+    const connecting = /^\/authorize\b/.test(t.to);
+    return P.message("This is not your 2mem", P.notYours(connecting), { status: 403, again: connecting ? undefined : "/sign-in?to=/" });
   }
   const headers = new Headers({ Location: t.to, "Cache-Control": "no-store" });
   headers.append("Set-Cookie", await startSession(ctx));
@@ -110,7 +120,7 @@ export async function afterConnect(ctx) {
   return new Response(null, { status: 303, headers });
 }
 
-export const choose = (ctx, problem) => P.choosePage({ github: ctx.web, install: `${ctx.web}/apps/${ctx.state.app.slug}/installations/new`, bare: !!ctx.meta.bare, problem });
+export const choose = (ctx, problem) => P.choosePage({ github: ctx.web, install: `${ctx.web}/apps/${ctx.state.app.slug}/installations/new`, bare: !!ctx.meta.bare, problem, back: !!ctx.state.repo });
 
 /** The owner may start without the two files 2mem would add. Health and money stay confidential all the same. */
 export async function startFiles(ctx) {
@@ -150,9 +160,9 @@ export async function afterChoose(ctx, { confirmed = false } = {}) {
 
   // A different repository means a different map.
   const same = ctx.state.repo?.id === repo.id;
-  const clean = same ? [] : ["documents", "tags", "names", "links", "sections", "meanings", "hints", "possible", "baseline", "saves"].map((t) => ctx.db.prepare(`DELETE FROM ${t}`));
+  const clean = same ? [] : ["documents", "tags", "names", "links", "sections", "meanings", "hints", "possible", "baseline", "saves", "facts", "events", "asked", `asks WHERE app = '${UPKEEP}'`].map((t) => ctx.db.prepare(`DELETE FROM ${t}`));
   const closed = keepClosed(parseSettings(STARTER[SETTINGS_PATH]).areas, []);
-  await ctx.db.batch([...clean, ...(same ? [] : [...["head", "settings_sha", "progress", "first", "hints", "findings", "news", "upgrade", "checked", "every"].map((k) => setMeta(ctx.db, k, null)), setMeta(ctx.db, "areas", bare && !known ? closed : null)]),
+  await ctx.db.batch([...clean, ...(same ? [] : [...["head", "settings_sha", "types", "types_sha", "processes", "ledger", "progress", "first", "skipped", "unread", "hints", "findings", "news", "upgrade", "upgrade_own", "upkeep_no", "gone", "checked", "every", "priorities", "limits", "filed", "upkeep", "upkeep_set", "tidy"].map((k) => setMeta(ctx.db, k, null)), setMeta(ctx.db, "areas", bare && !known ? closed : null)]),
     setMeta(ctx.db, "repo", repo), setMeta(ctx.db, "token", gh.state.token ?? null), setMeta(ctx.db, "public", null)]);
   return go("/");
 }

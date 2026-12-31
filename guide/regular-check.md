@@ -13,23 +13,14 @@ It looks for:
 - two documents with the same title or the same id
 - a check that could not be finished
 
-Your 2mem page shows the last result, under **Version** and **The regular check**.
+Your 2mem page shows when the last one was. Press that, and it says what came out of it.
 
 ## Change how often
 
-Tell your AI: "Set the regular check in my 2mem settings to weekly." You get a link, and press Yes.
+On your 2mem page, open **Settings**. Under **Checks and tidying up**, choose how often 2mem compares all documents with GitHub: every day,
+every week, every month or never. Press **Save**. It is every day until you change it, and an AI cannot change it.
 
-Or change it yourself on GitHub. Open `_meta/settings.md` in your documents, press the pencil, and make sure this is in it:
-
-```
-## Regular check
-
-- weekly
-```
-
-The word can be **daily**, **weekly**, **monthly** or **off**. Without these lines it is daily.
-
-**Off** switches off only this check. 2mem still compares everything once after an update, and still tells you about a save that did
+**Never** switches off only this check. 2mem still compares everything once after an update, and still tells you about a save that did
 not arrive.
 
 ## When 2mem itself is down

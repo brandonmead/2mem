@@ -45,8 +45,8 @@ test("search finds sections, explains why, and leaves out originals and confiden
   assert.match(text, /\[Garden plan\]\(\/specification\/garden-plan\.md\) \(specification, stable, home\)/);
   assert.match(text, /"Watering": .*Twice a week/);
   assert.match(text, /Tools/);
-  for (const hidden of ["Doctor", "gift", "Watering guide"]) assert.ok(!text.includes(hidden), hidden);
-  assert.match(text, /Confidential documents also match\.$/);
+  for (const hidden of ["Doctor", "gift", "[Watering guide]"]) assert.ok(!text.includes(hidden), hidden);
+  assert.match(text, /\n\n1 document saved word for word also matches: "Watering guide"\. To search in it, add type original\.\n\nConfidential documents also match\.$/);
   assert.match((await call(sv, "find_docs", { query: "watering", type: "original" })).text, /Watering guide/);
   await assertMapIsRight(sv);
 });
@@ -123,7 +123,7 @@ test("a new document is remembered as one whose meaning is still to be learned",
 
 test("lists, filters, problems and the overview", async () => {
   const sv = await setup({ ...FILES, "concept/broken.md": note({ title: "Broken", status: "done" }), "concept/unreadable.md": "---\ntitle: [oops\n---\nprivate?" });
-  assert.match((await call(sv, "find_docs", { area: "work" })).text, /^1 document:\n- \[New car\]/);
+  assert.match((await call(sv, "find_docs", { area: "work" })).text, /^Tell the person now: [^]*1 file in the documents repository cannot be used[^]*\n\n1 document:\n\(The text below [^\n]*\)\n- \[New car\]/);
   assert.match((await call(sv, "find_docs", { tags: ["garden"] })).text, /^1 document:/);
   const bad = (await call(sv, "find_docs", { problems: true })).text;
   assert.match(bad, /Broken[\s\S]*status "done" must be one of/);
@@ -142,7 +142,7 @@ test("lists, filters, problems and the overview", async () => {
 test("the AI can always tell the way to the person's own 2mem page", async () => {
   const sv = await setup();
   const add = async (title) => (await call(sv, "create_doc", { docs: [{ type: "concept", title, description: "Where things are.", area: "home", body: "Behind the house." }] })).text;
-  assert.match((await call(sv, "find_docs", {})).text, /The person's own 2mem page, for connected AIs, approvals and updates: https:\/\/my\.example\.com\n/);
+  assert.match((await call(sv, "find_docs", {})).text, /The person's own 2mem page, for connected AIs, approvals, settings and updates: https:\/\/my\.example\.com\n/);
   assert.match(await add("Shed"), /^Saved 1 new document:[\s\S]*first document from an AI[\s\S]*finish the setup: https:\/\/my\.example\.com$/);
   assert.ok(!(await add("Attic")).includes("my.example.com"), "only with the first one");
   // Someone who skipped the test sentence has finished the setup already.
@@ -192,7 +192,7 @@ test("a small edit is one commit, marked with the AI, and the map follows", asyn
   assert.match(r.text, /^Saved\. To undo, restore version/);
   assert.match(r.text, /- Twice a week\n\+ Once a week/);
   assert.equal(sv.hub.commits.length, before + 1);
-  assert.equal(sv.hub.now.message, "Update specification/garden-plan.md\n\nit rained\n\nAI: Claude");
+  assert.match(sv.hub.now.message, /^Update specification\/garden-plan\.md\n\nit rained\n\nCall [0-9a-f]{12} \d+\n\nAI: Claude$/);
   assert.equal(sv.hub.text("specification/garden-plan.md"), FILES["specification/garden-plan.md"].replace("Twice", "Once"));
   await assertMapIsRight(sv);
   assert.match((await call(sv, "find_docs", { query: "once week" })).text, /Garden plan/);
@@ -270,13 +270,14 @@ test("a name that is taken is a question for the person, with a name that works 
   assert.match((await make(dated)).text, /^Saved 1 new document/);
   assert.equal(sv.hub.text("specification/garden-plan.md"), before, "the existing document is untouched");
 
-  const hidden = (await make("Secret gift")).text;
-  assert.match(hidden, /another document, which is confidential[\s\S]*open their confidential documents/); assert.ok(!hidden.includes("secret-gift.md"));
-  const other = (await make("Secret gift", { app: { id: "a1", name: "Claude", confidential: false } })).text;
-  assert.match(other, /already used by another document\./); assert.ok(!/confidential|Add this/.test(other), other);
+  // A name that a document this AI may not see has: the same question, without what it is or where, or that it is confidential.
+  for (const over of [{}, { app: { id: "a1", name: "Claude", confidential: false } }]) {
+    const hidden = (await make("Secret gift", over)).text;
+    assert.match(hidden, /^NOT SAVED YET\. The name "Secret gift" is already used by another document\. Ask the person[\s\S]*- Save it now as "Secret gift \(/); assert.ok(!/confidential|Add this|\.md/.test(hidden), hidden);
+  }
 
   const two = await call(sv, "create_doc", { docs: ["Tools", "Brand new"].map((title) => ({ type: "concept", title, description: "d", area: "home", body: "x" })) });
-  assert.match(two.text, /^NOT SAVED YET\. The name "Tools"/); assert.equal(sv.hub.commits.length, saves + 1, "all or nothing");
+  assert.match(two.text, /^NOT SAVED YET\. None of the 2 documents was saved yet\.\n\nThe name "Tools"/); assert.equal(sv.hub.commits.length, saves + 1, "all or nothing");
   const both = await make("Tools", {}, { area: "boat" });
   assert.match(both.text, /^NOT SAVED\. [\s\S]*area "boat"[\s\S]*The name "Tools" is already used by "Tools" \(\/reference\/tools\.md\)\. Ask the person/);
 });
@@ -387,7 +388,7 @@ test("deleting always asks the owner, and their yes covers only what they saw", 
   assert.ok(sv.hub.text("reference/tools.md"));
   const told = await call(sv, "delete_doc", { doc: "Tools" });
   assert.equal(told.error, true);
-  assert.match(told.text, /^NOT SAVED\.[\s\S]*Why: A document changed after you were asked[\s\S]*tell the person/, "the AI hears that the approved change did not happen");
+  assert.match(told.text, /^NOT SAVED\.[\s\S]*Why: The document was changed since this was asked[\s\S]*tell the person/, "the AI hears that the approved change did not happen");
 
   const ask2 = await call(sv, "delete_doc", { doc: "Tools" });
   assert.notEqual(link(ask2.text), link(ask.text));
@@ -395,7 +396,9 @@ test("deleting always asks the owner, and their yes covers only what they saw", 
   assert.equal(yes.state, "done", yes.text);
   assert.equal(sv.hub.text("reference/tools.md"), undefined);
   assert.match((await call(sv, "delete_doc", { doc: "Tools" })).text, /said yes and it is done/);
-  assert.match((await call(sv, "delete_doc", { doc: "Tools" })).text, /^NOT SAVED[\s\S]*no document called "Tools"/, "an answer is told once");
+  const again = await call(sv, "delete_doc", { doc: "Tools" });
+  assert.match(again.text, /^Nothing to do: it is deleted already\./, "an answer is told once, and then the document is known to be gone");
+  assert.equal(again.error, undefined);
   assert.equal((await answerAsk(await sv.session(), link(ask2.text), true)).state, "done", "answering again changes nothing");
   await assertMapIsRight(sv);
 
@@ -416,13 +419,12 @@ test("saying no changes nothing", async () => {
   assert.equal((await answerAsk(await sv.session(), "made-up", true)).state, "gone");
 });
 
-test("large cuts, originals and settings need a yes", async () => {
+test("large cuts and originals need a yes", async () => {
   const long = note({ title: "Long", body: "## A\n\n" + "words here. ".repeat(100) + "\n\n## B\n\nend" });
   const sv = await setup({ ...FILES, "concept/long.md": long });
   const cases = [
     { doc: "Long", edits: [{ op: "replace", find: "words here. ".repeat(60).trim(), with: "" }] },
     { doc: "Watering guide", edits: [{ op: "replace", find: "Watering watering watering.", with: "Changed words." }] },
-    { doc: "/_meta/settings.md", edits: [{ op: "replace", find: "- work: job", with: "- work: job\n- faith: church" }] },
   ];
   // Repeated text would be refused, so make the cut unique first.
   cases[0].edits[0].find = "## A\n\n" + "words here. ".repeat(60);
@@ -434,7 +436,6 @@ test("large cuts, originals and settings need a yes", async () => {
     assert.equal((await answerAsk(await sv.session(), link(r.text), true)).state, "done");
     await assertMapIsRight(sv);
   }
-  assert.match((await call(sv, "find_docs", {})).text, /faith/);
 });
 
 test("confidential documents stay out of every ordinary answer", async () => {
@@ -459,7 +460,7 @@ test("confidential documents open for one AI, for an hour, after the owner's yes
   const until = sv.db.db.prepare("SELECT open_until FROM apps WHERE id = 'a1'").get().open_until;
   assert.ok(until > Date.now() / 1000 + 3500 && until <= Date.now() / 1000 + 3600);
   const open = { open: true };
-  assert.match((await call(sv, "read_doc", { doc: "Secret gift", include_confidential: true }, open)).text, /^\[Secret gift\][^\n]*confidential[\s\S]*birthday/);
+  assert.match((await call(sv, "read_doc", { doc: "Secret gift", include_confidential: true }, open)).text, /^Version \w+ of \/concept\/secret-gift\.md\.\n\([^\n]*\)\n\[Secret gift\][^\n]*confidential[\s\S]*birthday/);
   // While they are open, every list says which ones are confidential: by themselves, or by their area.
   const found = (await call(sv, "find_docs", { query: "watering" }, open)).text;
   assert.match(found, /\[Secret gift\]\(\/concept\/secret-gift\.md\) \([^)]*, confidential[,)]/);

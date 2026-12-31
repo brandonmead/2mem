@@ -4,7 +4,7 @@ import test from "node:test";
 import { checkIsDue, checkRegularly, markSeen } from "../src/check.js";
 import { catchUp } from "../src/map.js";
 import { parseSettings } from "../src/note.js";
-import { answerAsk } from "../src/save.js";
+import { answerAsk, changeSettings, readSettings } from "../src/save.js";
 import { callTool } from "../src/tools.js";
 import { SETTINGS, note, service } from "./fakes.js";
 
@@ -44,14 +44,14 @@ test("the line in the settings can be written in many ways", () => {
   assert.deepEqual(parseSettings("## Areas\n- home: x\n\n## Regular check\n- daily\n").areas.map((a) => a.name), ["home"], "not an area");
 });
 
-test("the owner changes it through an AI, with a yes, or by hand on GitHub", async () => {
+test("the owner changes it on their own page, or by hand on GitHub", async () => {
   const { sv } = await ready();
-  const add = (line) => ({ changes: [{ doc: "/_meta/settings.md", edits: [{ op: "append", text: `## Regular check\n\n- ${line}` }] }] });
-  assert.match(await call(sv, "update_doc", add("sometimes")), /one of these words: daily, weekly, monthly, off/);
-  assert.match(await call(sv, "update_doc", add("off")), /Give them this link/);
-  const ask = sv.db.db.prepare("SELECT * FROM asks WHERE state = 'waiting'").get();
-  assert.match(ask.detail, /The regular check would be: off\. After an update 2mem still checks once\./);
-  await answerAsk(await sv.session(), ask.id, true);
+  const add = async (line) => {
+    const s = await sv.session({ app: undefined }), { text, version } = await readSettings(s);
+    return changeSettings(s, { text: `${text}\n## Regular check\n\n- ${line}\n`, version });
+  };
+  await assert.rejects(add("sometimes"), /one of these words: daily, weekly, monthly, off/);
+  assert.match((await add("off")).text, /^Your settings are saved\.\n\n[^\n]*Regular check: off\./);
   assert.equal((await meta(sv)).every, "off");
   sv.hub.push({ "_meta/settings.md": `${SETTINGS}\n## Regular check\n\n- monthly\n` });
   await call(sv, "find_docs");

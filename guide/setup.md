@@ -82,7 +82,9 @@ Cloudflare now makes your second repository, your own copy of the 2mem program, 
    **Configure** next to **Cloudflare Workers and Pages**, choose **Only select repositories**, pick the 2mem copy it just
    made, named `2mem`, and press **Save**. Leave your documents repository out: Cloudflare does not need it. Your own 2mem gets
    access to it in step 3, in another way.
-6. Back on Cloudflare, press the address it shows, which ends in `workers.dev`. **This is your own 2mem page. Bookmark it now:**
+6. Open your new `2mem` repository on GitHub and press **Actions**. Is there no **Update 2mem** on the left? Then
+   [add the update button](update.md#add-the-update-button) now, so you can update 2mem later. It takes two minutes.
+7. Back on Cloudflare, press the address it shows, which ends in `workers.dev`. **This is your own 2mem page. Bookmark it now:**
    the rest of the setup happens there, and later you change your settings there.
 
 Did the button fail? [Do this step by hand](setup-by-hand.md).
@@ -91,6 +93,9 @@ Did the button fail? [Do this step by hand](setup-by-hand.md).
 
 The buttons for this step are on **your own 2mem page**, the `workers.dev` address from step 2, not on this page. It leads you
 through, and remembers where you stopped.
+
+**The page counts its own steps, 1 to 4.** Its steps 1 and 2 are the two below, both part of this guide's step 3. Its steps 3
+(add it to your AI) and 4 (try it) are this guide's step 4.
 
 **Lost your 2mem page?** Do not press the Deploy button again: that starts a second copy. If you already added 2mem to your AI, look
 at the address of that connector and leave out `/mcp` at the end: that is your 2mem page. Otherwise open the
@@ -115,13 +120,13 @@ has a **Copy address** button. Use that one, not the address of the page itself.
   Use a personal Claude account if you can. In a Team or Enterprise account an owner or admin adds it, under
   **Organization settings**, **Connectors**. Everyone in the account then sees it in their list, although only you can sign
   in to it. So each person who uses 2mem gets a connector of their own, named for them, such as "2mem Sam", with their own
-  2mem address. Each person then presses **Connect** on their own one, and says yes on their own 2mem page. [More about 2mem in a
-  team](teams.md). Using Claude in two accounts, such as a personal one and one for work? Connect both with the same address: your 2mem asks whether it is the same
+  2mem address. Each person then presses **Connect** on their own one, and says yes on their own 2mem page. [More about 2mem in a team](teams.md). Using Claude in two accounts, such as a personal one and one for work? Connect both with the same address: your 2mem asks whether it is the same
   account or another one, and keeps them apart.
 - **Gemini:** on a computer, open **Settings**, then **Connected Apps**, and add a custom app with the address your
   2mem page shows. Google offers this to adults in the United States, in English, with a personal account.
 - **ChatGPT** (not tried out yet)**:** on a computer, open [Plugins](https://chatgpt.com/plugins), press **+**, then **Add custom
-  MCP server**. Name it 2mem, paste the address, choose **OAuth**, press **Create as a plugin** and install it.
+  MCP server**. Name it 2mem, paste the address, choose **OAuth**, press **Create as a
+  plugin** and install it.
 - **Grok** (not tried out yet)**:** open [Connectors](https://grok.com/connectors), choose **New Connector**, then **Custom**, and
   paste the address.
 
@@ -138,7 +143,7 @@ has a **Copy address** button. Use that one, not the address of the page itself.
 
 **Does it still say "Step 3 of 4"?** Then your AI is not connected yet. Adding 2mem to your AI and connecting it are two things: in your
 AI's settings, press **Connect** for 2mem, and then **Yes, connect it** on the page from your own 2mem. In Claude, the button can be
-under the **Tool permissions** tab of [the connector](https://claude.ai/customize/connectors). Then reload your 2mem page, and send
+under the **Tool permissions** tab of [your connector](https://claude.ai/customize/connectors). Then reload your 2mem page, and send
 the sentence again in a new chat.
 
 The first time, your AI may ask whether it may use each tool. You can always allow finding, reading, creating
@@ -158,13 +163,13 @@ instructions, so it looks in your 2mem without being asked.
 
 | What | Where |
 |---|---|
-| Whether an AI may ask for confidential documents | Your 2mem page, under **Connected AIs**: **Let it ask me** or **Never let it ask**, next to each AI. Sign in with GitHub to see it |
+| Whether an AI may ask for confidential documents | Your 2mem page, under **AIs**: **Let it ask me** or **Never let it ask**, next to each AI. Sign in with GitHub to see it |
 | Lock or unlock a document | Ask your AI, such as "lock my budget document". Unlocking, or changing a locked document, waits for your yes on your 2mem page, under **Waiting for your answer** |
-| Your areas, and which are confidential | Ask your AI to change your settings, and say yes on your 2mem page |
-| Connect another AI, or the same AI in another account | Your 2mem page, under **Connect another AI or another account** |
-| Disconnect an AI | Your 2mem page, under **Connected AIs** |
+| Your areas, which are confidential, and which types come first in searches | Your 2mem page, under **Settings**. An AI cannot change them |
+| Connect another AI, or the same AI in another account | Your 2mem page, under **AIs**, then **Connect another AI or another account** |
+| Disconnect an AI | Your 2mem page, under **AIs** |
 | Whether your AI's app asks before using 2mem | That app's own settings. [How, for each AI](permissions.md) |
-| Update 2mem | Your 2mem page, under **Version** |
+| Update 2mem | Your 2mem page says when a new version is out, with the steps |
 
 ## Recommended, if you have not done it yet: two-step sign-in
 

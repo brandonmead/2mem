@@ -112,7 +112,7 @@ test("a save during the check puts it off, and a change since the update is coun
   assert.equal(await checkUpdate(s), null);
   assert.equal(JSON.parse((await sv.session()).meta.upgrade).state, "waiting");
   await run();
-  assert.match(await call(sv, "find_docs"), /all 3 documents in place\. 1 was changed by somebody since the update began\.\n/);
+  assert.match(await call(sv, "find_docs"), /all 3 documents in place\. 1 was changed since the update began\.\n/);
 });
 
 test("a check that is cut off every time says so, instead of trying for ever", async () => {
@@ -146,7 +146,7 @@ test("an update in the middle of reading everything again still notices what is 
   const { sv, run } = await updated((x) => x.hub.push({ "concept/garden.md": null }, "gone", "2mem-test[bot]"), { before: "UPDATE documents SET sha = '' WHERE path <> 'record/clinic.md'; DELETE FROM meta WHERE k = 'head'" });
   await run();
   assert.match((await texts(sv)).join(), /^Gone since the update to [^:]*: "Garden" \(\/concept\/garden\.md\)\. If nobody deleted it, ask your AI to restore it\.$/);
-  assert.ok(!(await call(sv, "find_docs")).includes("changed by somebody"));
+  assert.ok(!(await call(sv, "find_docs")).includes("changed since the update"));
 });
 
 test("a large collection is checked with few visits to the database", async () => {
@@ -210,16 +210,16 @@ test("GitHub away: the failed save is reported, unless the same call works later
   }
 });
 
-test("the same AI did it in other words: nothing is missing", async () => {
+test("a save that was cut off is told, also when the same AI saved something else in that document right after it", async () => {
   const sv = await service(FILES);
   const s = await sv.session();
   const cut = new Promise((stop) => { s.gh.commit = async () => { stop(); return new Promise(() => {}); }; });
   callTool(s, "update_doc", add("A hoe."));
   await cut; await new Promise((r) => setTimeout(r, 20));
-  sv.hub.push({ "reference/tools.md": note({ type: "reference", title: "Tools", body: "A hoe, and more." }) }, "Update reference/tools.md\n\nAI: Claude", "2mem-test[bot]");
+  sv.hub.push({ "reference/tools.md": note({ type: "reference", title: "Tools", body: "A rake." }) }, "Update reference/tools.md\n\nCall 0123456789ab 1\n\nAI: Claude", "2mem-test[bot]");
   sv.hub.now.when = new Date().toISOString();
   await later(sv);
-  assert.deepEqual(await texts(sv), []);
+  assert.equal((await texts(sv)).length, 1);
 });
 
 test("findings are repeated at most once an hour, until the owner has seen them, and then never again", async () => {

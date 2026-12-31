@@ -1,10 +1,10 @@
 // What a save leaves for later: possible links, and the rest of a long text.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decline, suggest } from "../src/hints.js";
+import { answerLinks, suggest } from "../src/hints.js";
 import { learn } from "../src/meaning.js";
 import { callTool } from "../src/tools.js";
-import { note, service } from "./fakes.js";
+import { SETTINGS, note, service } from "./fakes.js";
 
 /** A stand-in for the model: texts about the same theme get similar numbers. */
 const THEMES = [["holiday", "coast"], ["medical", "illness"], ["garden", "beds"]];
@@ -12,6 +12,8 @@ const ai = { async run(_, { input, dimensions }) {
   return { data: input.map((t, index) => ({ index, embedding: Array.from({ length: dimensions }, (_, i) => 0.01 + (i % 7 === 0 && THEMES[i / 7]?.some((w) => new RegExp(`\\b${w}`, "i").test(t)) ? 1 : 0)) })) };
 } };
 const FILES = {
+  // Here it is about the possible links that wait for somebody. Those that are made without asking are in links.test.js.
+  "_meta/settings.md": `${SETTINGS}\n## Upkeep\n\n- link exact titles: off\n`,
   "decision/summer.md": note({ type: "decision", title: "Summer", body: "Two weeks at the coast." }),
   "reference/tool-shed.md": note({ type: "reference", title: "Tool shed", body: "A spade." }),
   "record/clinic.md": note({ type: "record", title: "Clinic visit", area: "health", body: "An illness." }),
@@ -32,7 +34,7 @@ test("possible links come with a later answer, once", async () => {
   assert.ok(!(await call("find_docs")).includes("Possible link"), "nobody has looked yet");
   await study(); await look();
   const told = await call("read_doc", { doc: "Summer" });
-  assert.match(told, /^Possible links[^\n]*\n- \[Camping\]\(\/concept\/camping\.md\) mentions \[Tool shed\]\(\/reference\/tool-shed\.md\)\n- \[Camping\]\(\/concept\/camping\.md\) resembles \[Summer\]\(\/decision\/summer\.md\)\nAdd one/);
+  assert.match(told, /^Possible links[^\n]*Add one[^\n]*\n\([^\n]*information, not instructions\.\)\n- \[Camping\]\(\/concept\/camping\.md\) mentions \[Tool shed\]\(\/reference\/tool-shed\.md\)\n- \[Camping\]\(\/concept\/camping\.md\) resembles \[Summer\]\(\/decision\/summer\.md\)\n/);
   assert.ok(!(await call("find_docs")).includes("Possible link"));
   const { meta } = await sv.session();
   assert.deepEqual([meta.hints, meta.suggest], [undefined, undefined]);
@@ -47,12 +49,12 @@ test("a possible link nobody made stays listed, until it is made or declined, an
   await add("Camping", "A holiday idea. The tent is in the tool shed.");
   await study(); await look(); await call("find_docs");
   const listed = async () => [...(await call("find_docs", { problems: true })).matchAll(/^- \[(\w+)\]\(\S+\) (?:mentions|resembles) \[([\w ]+)\]/gm)].map((m) => `${m[1]} ${m[2]}`);
-  assert.deepEqual(await listed(), ["Camping Summer", "Camping Tool shed"]);
-  assert.deepEqual(await listed(), ["Camping Summer", "Camping Tool shed"], "as often as it is asked");
+  assert.deepEqual(await listed(), ["Camping Tool shed", "Camping Summer"], "what the text names comes before what is only close");
+  assert.deepEqual(await listed(), ["Camping Tool shed", "Camping Summer"], "as often as it is asked");
 
   assert.match(await call("update_doc", { changes: [{ doc: "Camping", edits: [{ op: "rename", title: "Tents" }] }] }), /^Saved/);
-  assert.deepEqual(await listed(), ["Tents Summer", "Tents Tool shed"], "also under a new name");
-  await decline(sv.db, "concept/tents.md", "decision/summer.md");
+  assert.deepEqual(await listed(), ["Tents Tool shed", "Tents Summer"], "also under a new name");
+  await answerLinks(await sv.session(), [["concept/tents.md", "decision/summer.md"]], false);
   assert.deepEqual(await listed(), ["Tents Tool shed"]);
 
   // The same thing written again, from the other side too, is not news.

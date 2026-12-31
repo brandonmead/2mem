@@ -1,7 +1,7 @@
 // Search by meaning, so "holiday" also finds a note that says "trip". Each piece of a note is turned
 // into 256 numbers by a model in the owner's own Cloudflare account, and kept in the owner's database.
 // Word search never depends on this: when the model is away or the day's allowance is used up, it is skipped.
-import { COLUMNS, EXCLUDED, ORIGINALS, UNKNOWN, filters, findDates, weight } from "./map.js";
+import { EXCLUDED, ORIGINALS, UNKNOWN, columns, filters, findDates, weight } from "./map.js";
 
 const MODEL = "@cf/google/embeddinggemma-2";
 const SIZE = 256;
@@ -10,7 +10,10 @@ const PIECE = 3000; // characters in one piece
 const STEP = { notes: 10, pieces: 20 };
 // How alike a piece must be to count, on its own and compared with the best one. To be tuned on real notes.
 const FLOOR = 0.35, BEHIND_BEST = 0.12;
-export const RESEMBLES = 0.5; // for suggesting a link
+// Tried with this model on 35 made-up documents (December 2026). A question or a description scored 0.69 to 0.85 with a text
+// that answers it, and 0.52 to 0.70 with one that has nothing to do with it.
+export const RESEMBLES = 0.7; // for suggesting a link, and for a search that found an answer
+const FITS = 0.62; // a description that scores less with all of its own text has nothing to do with it
 // Comparing more than this could use up the free computing time of one request, so the notes changed
 // longest ago are then found by words only, and the person is told so. Measured on Cloudflare's free plan
 // (December 2026): 20,000 pieces took 30 to 90 ms, like saving a note; 50,000 took about 250 ms.
@@ -166,6 +169,16 @@ export async function learn(s) {
   return left;
 }
 
+/** As many notes as may be compared, those changed last first, when there are more pieces than `most`. */
+function newest(rows, most) {
+  const pieces = (r) => (r.rough ? Math.floor(r.rough.length * 0.75 / ROUGH) : r.size / WIDTH);
+  if (rows.reduce((n, r) => n + pieces(r), 0) <= most) return rows;
+  const order = rows.toSorted((a, b) => !a.updated - !b.updated || (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.path < b.path ? -1 : 1));
+  let n = 0;
+  const end = order.findIndex((r) => (n += pieces(r)) > most);
+  return order.slice(0, end);
+}
+
 /**
  * The pieces closest in meaning to some words, best first. Empty when this cannot be done now.
  * `short` is set when not every note could be compared: how many were, how many were not, and how far back it went.
@@ -176,14 +189,16 @@ export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST, lo
   const built = await building(s);
   if (built && built.done * 2 < built.total) return { found: [], building: built };
   const { where, args } = filters(s, f);
-  where.push(ORIGINALS(f), EXCLUDED(f));
-  let q, rows, full;
+  where.push(ORIGINALS(f), EXCLUDED(s, f));
+  let q, all, rows, full;
   try {
-    [[q], { results: rows }] = await Promise.all([
+    // Two rows for each note. Counting in the database as well took seven, and rows are what the free plan counts.
+    [[q], { results: all }] = await Promise.all([
       measure(s.ai, [`task: search result | query: ${f.query.slice(0, 1000)}`]),
-      s.db.prepare(`SELECT path, rough, updated, total FROM (SELECT m.path, m.rough, d.updated, count(*) OVER () AS total, sum(length(m.v)) OVER (ORDER BY d.updated IS NULL, d.updated DESC, d.path) AS upto
-        FROM meanings m JOIN documents d ON d.path = m.path WHERE ${where.join(" AND ")}) WHERE upto <= ?`).bind(...args, most * WIDTH).all(),
+      s.db.prepare(`SELECT m.path, m.rough, d.updated, CASE WHEN m.rough IS NULL THEN length(m.v) END AS size
+        FROM meanings m JOIN documents d ON d.path = m.path WHERE ${where.join(" AND ")}`).bind(...args).all(),
     ]);
+    rows = newest(all, most);
     // Right after an update some have no rough copy yet. Those all get the proper look, so nothing is missed.
     const whole = rows.filter((r) => r.rough === null).map((r) => r.path);
     full = (await s.db.batch([
@@ -195,7 +210,7 @@ export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST, lo
     console.warn("search by meaning is not available", String(e?.message ?? e).slice(0, 200));
     return { found: [] };
   }
-  const left = rows.length ? rows[0].total - rows.length : 0;
+  const left = rows.length ? all.length - rows.length : 0;
   const short = left > 0 ? { compared: rows.length, left, since: rows.map((r) => r.updated).filter(Boolean).sort()[0] } : undefined;
   const notes = new Map();
   for (const r of full) {
@@ -211,11 +226,43 @@ export async function closest(s, f, { limit = 12, floor = FLOOR, most = MOST, lo
   const near = best.slice(0, limit).filter((b) => b.alike >= Math.max(floor, best[0].alike - BEHIND_BEST));
   if (!near.length) return { found: [], short, building: built };
   // `marks` says which section each piece came from.
-  const { results } = await s.db.prepare(`SELECT ${COLUMNS}, s.n, s.heading, substr(s.text, 1, 300) AS snip FROM json_each(?) w
+  const { results } = await s.db.prepare(`SELECT ${columns(s)}, s.n, s.heading, substr(s.text, 1, 300) AS snip FROM json_each(?) w
     JOIN meanings m ON m.path = w.value ->> 0 JOIN documents d ON d.path = m.path
     JOIN sections s ON s.path = d.path AND s.n = json_extract(m.marks, '$[' || (w.value ->> 1) || '][0]')`).bind(JSON.stringify(near.map((b) => [b.path, b.at]))).all();
-  const order = new Map(near.map((b, i) => [b.path, i]));
-  return { found: results.sort((a, b) => order.get(a.path) - order.get(b.path)), short, building: built };
+  const alike = new Map(near.map((b) => [b.path, b.alike]));
+  return { found: results.map((r) => ({ ...r, alike: alike.get(r.path) })).sort((a, b) => b.alike - a.alike), short, building: built };
+}
+
+/** For upkeep: how alike some documents are to all of them, from the rough copy of how each one begins. */
+export function look(rough, which) {
+  const all = rough.map((t) => fromText(t).slice(0, ROUGH));
+  return which.map((i) => {
+    const q = Array.from({ length: SIZE }, (_, k) => STEPS[(all[i][k >> 2] >> ((k & 3) * 2)) & 3]), length = Math.sqrt(q.reduce((n, x) => n + x * x, 0));
+    const compare = roughly(q), out = [];
+    for (const r of all) compare(r, out);
+    return out.map((x) => x / length);
+  });
+}
+
+/**
+ * For upkeep: the documents whose own description would not find their text. Only longer ones, with a text in several
+ * pieces: the first piece holds the description itself, so it says nothing.
+ */
+export async function compareDescriptions(s, docs) {
+  const { results } = await s.db.prepare("SELECT path, v FROM meanings WHERE length(v) >= ?2 AND path IN (SELECT value FROM json_each(?1))").bind(JSON.stringify(docs.filter((d) => d.description.trim()).map((d) => d.path)), 4 * WIDTH).all();
+  if (!results.length) return [];
+  const v = new Map(results.map((r) => [r.path, fromText(r.v)])), some = docs.filter((d) => v.has(d.path));
+  let asked;
+  try { asked = await measureMany(s.ai, some.map((d) => `task: search result | query: ${d.description.slice(0, 1000)}`)); } catch { return []; }
+  return some.filter((d, i) => {
+    const all = v.get(d.path), q = asked[i];
+    for (let start = ROW; start < all.length; start += ROW) {
+      let dot = 0;
+      for (let k = 0; k < SIZE; k++) dot += q[k] * all[start + k];
+      if (dot / lengthAt(all, start) / lengthAt(q, 0) >= FITS) return false;
+    }
+    return true;
+  });
 }
 
 /**

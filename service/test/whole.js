@@ -46,7 +46,7 @@ class Browser {
       assert.match(c, /Secure/i); assert.match(c, /HttpOnly/i); assert.match(c, /SameSite=Lax/i);
       if (v && !/max-age=0/i.test(c)) this.jar.set(k, v); else this.jar.delete(k);
     }
-    return { status: r.status, to: r.headers.get("location"), text: (await r.text()).replace(/^[\s\S]*<main>|<\/main>[\s\S]*$/g, ""), headers: r.headers };
+    return { status: r.status, to: r.headers.get("location"), text: (await r.text()).replace(/^[\s\S]*<main[^>]*>|<\/main>[\s\S]*$/g, ""), headers: r.headers };
   }
 }
 const field = (text, name) => new RegExp(`name="${name}" value="([^"]*)"`).exec(text)?.[1].replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n));
@@ -192,7 +192,7 @@ test("5. both generations of the protocol work", async () => {
   assert.ok(old.instructions.slice(0, 512).includes("find_docs"));
   assert.match(old.instructions.slice(0, 512), /incognito, temporary or private chat, do not use 2mem/);
   assert.ok(old.instructions.length < 2048, "some AIs cut longer instructions off");
-  assert.deepEqual((await claude.rpc("tools/list")).tools.map((t) => t.name), ["find_docs", "read_doc", "create_doc", "update_doc", "delete_doc"]);
+  assert.deepEqual((await claude.rpc("tools/list")).tools.map((t) => t.name), ["find_docs", "read_doc", "create_doc", "save_record", "update_doc", "delete_doc"]);
   assert.equal((await claude.post({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
 
   const V = "2026-07-28", _meta = { "io.modelcontextprotocol/protocolVersion": V };
@@ -222,7 +222,8 @@ test("6. saving, finding, reading and changing documents", async () => {
   assert.equal((await stranger.go("/done", { form: {} })).status, 401);
   assert.equal((await owner.go("/done", { form: {} })).to, "/");
   const home = (await owner.go("/")).text;
-  assert.match(home, /Manage your 2mem[\s\S]*Connected AIs/);
+  assert.match(home, /<h1>Your 2mem<\/h1>[\s\S]*Nothing needs you right now\.[\s\S]*<strong>1<\/strong><span>connected AI</);
+  assert.match((await owner.go("/ais")).text, /Connected AIs[\s\S]*Let it ask me<\/button>/);
   assert.ok(!home.includes("Congratulations"));
   assert.ok(hub.text("decision/summer-trip.md").includes("[Sam, decided]"));
   assert.match((await claude.use("find_docs", { query: "where are we going in july" })).text, /Summer trip/);
@@ -272,7 +273,7 @@ test("7a. the daily allowance is used up: changes wait in the other storage, and
 
 test("8. confidential notes: off until switched on for that AI, then one yes for an hour", async () => {
   assert.match((await claude.use("read_doc", { doc: "Dentist" })).text, /has not allowed this AI/);
-  const home = await owner.go("/"), id = field(home.text, "id");
+  const ais = await owner.go("/ais"), id = field(ais.text, "id");
   await owner.go("/apps", { form: { id, do: "confidential-on" } });
   const ask = await claude.use("read_doc", { doc: "Dentist", include_confidential: true });
   await owner.go(new URL(/(http\S+\/approve\/\S+)/.exec(ask.text)[1]).pathname, { form: { answer: "yes" } });
@@ -281,7 +282,7 @@ test("8. confidential notes: off until switched on for that AI, then one yes for
   // Open for one AI is not open for another, and the other one is not even told that a search matches.
   const gemini = new Ai("Gemini", "https://gemini.example.com/cb");
   await gemini.register(); await gemini.connect(owner);
-  const other = field((await owner.go("/")).text.split("gemini.example.com")[1], "id");
+  const other = field((await owner.go("/ais")).text.split("gemini.example.com")[1], "id");
   assert.match((await gemini.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
   assert.ok(!(await gemini.use("find_docs", { query: "dentist" })).text.includes("Confidential documents also match"));
   await owner.go("/apps", { form: { id, do: "close" } });
@@ -298,7 +299,7 @@ test("8. confidential notes: off until switched on for that AI, then one yes for
   assert.ok(!(await claude.use("read_doc", { doc: "Dentist", include_confidential: true })).text.includes("spring"));
   await owner.go("/apps", { form: { id: other, do: "confidential-off" } });
   assert.match((await gemini.use("read_doc", { doc: "Dentist", include_confidential: true })).text, /has not allowed this AI/);
-  await owner.go("/apps", { form: { id: other, do: "disconnect" } });
+  await owner.go("/apps", { form: { id: other, do: "disconnect", sure: "yes" } });
   const cut = await gemini.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_docs", arguments: {} } });
   assert.ok(cut.status === 401 || (await cut.json()).result.isError);
   assert.notEqual(await gemini.token({ grant_type: "refresh_token", refresh_token: gemini.refresh }), 200);
@@ -309,8 +310,8 @@ test("8a. two accounts of one AI are kept apart", async () => {
   const work = new Ai("Claude", claude.redirect), again = new Ai("Claude", claude.redirect);
   work.client = again.client = claude.client;
   const { page } = await work.connect(owner, "another", { label: " Claude  at work " });
-  assert.match(page.text, /Claude is connected already[\s\S]*Yes, the same: Claude<[\s\S]*value="Claude 2"[\s\S]*It is another account/);
-  const rows = async () => [...(await owner.go("/")).text.matchAll(/<strong>(Claude[^<]*)<\/strong> <span[\s\S]*?Confidential documents: <strong>([^<]*)<[\s\S]*?name="id" value="(\w+)"/g)].map(([, name, notes, id]) => ({ name, notes, id }));
+  assert.match(page.text, /Claude is connected already[\s\S]*Yes, the same: Claude<[\s\S]*value="Claude \(second account\)"[\s\S]*It is another account/);
+  const rows = async () => [...(await owner.go("/ais")).text.matchAll(/<h3>(Claude[^<]*)<\/h3>[\s\S]*?Confidential documents: <strong>([^<]*)<[\s\S]*?name="id" value="(\w+)"/g)].map(([, name, notes, id]) => ({ name, notes, id }));
   let [first, second, ...none] = await rows();
   assert.deepEqual([first.name, second.name, none.length], ["Claude", "Claude at work", 0]);
   assert.match(first.notes, /may ask/); assert.equal(second.notes, "closed");
@@ -328,7 +329,7 @@ test("8a. two accounts of one AI are kept apart", async () => {
   assert.equal((await rows()).length, 2);
   assert.match((await again.use("find_docs", {})).text, /documents?\./);
 
-  await owner.go("/apps", { form: { id: second.id, do: "disconnect" } });
+  await owner.go("/apps", { form: { id: second.id, do: "disconnect", sure: "yes" } });
   for (const gone of [work, again]) {
     const r = await gone.post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "find_docs", arguments: {} } });
     assert.ok(r.status === 401 || (await r.json()).result.isError);
@@ -382,23 +383,52 @@ test("9. a larger collection arrives, the map is remade, and a public repository
   for (let i = 0; i < 3; i++) assert.equal((await minute()).status, 200);
   const after = JSON.parse((await owner.go("/progress", { form: {} })).text);
   assert.deepEqual([after.left, after.done], [0, 71]);
-  // A save is answered at once; what it could be linked to is looked up by the next minute's work, and told once.
-  const saved = await claude.use("create_doc", { docs: [{ type: "concept", title: "Beach", description: "x", area: "home", body: "The same pebbles as in number 4 and number 5." }] });
+  // A save is answered at once. A title in double brackets is a link right away; the exact titles of others become links
+  // in the next minutes; and a title of one word is only a suggestion, told once.
+  const saved = await claude.use("create_doc", { docs: [{ type: "concept", title: "Beach", description: "x", area: "home", body: "The same pebbles as in number 4 and number 5, see [[Number 6]]." }] });
   assert.match(saved.text, /^Saved/); assert.ok(!saved.text.includes("Possible link"));
-  for (let i = 0; i < 2; i++) assert.equal((await minute()).status, 200);
-  assert.match((await claude.use("find_docs", {})).text, /^Possible links[\s\S]*\[Beach\]\S+ mentions \[Number 4\]/);
+  assert.match(hub.text("concept/beach.md"), /see \[Number 6\]\(\/concept\/n6\.md\)\./);
+  for (let i = 0; i < 6 && !/n4\.md[\s\S]*n5\.md|n5\.md[\s\S]*n4\.md/.test(hub.text("concept/beach.md")); i++) assert.equal((await minute()).status, 200);
+  assert.match(hub.text("concept/beach.md"), /relates_to:[\s\S]*\/concept\/n4\.md[\s\S]*---\n/); assert.match(hub.text("concept/beach.md"), /relates_to:[\s\S]*\/concept\/n5\.md[\s\S]*---\n/);
+  assert.match((await claude.use("update_doc", { changes: [{ doc: "Number 3", edits: [{ op: "append", text: "Found on the beach, next to the pier." }] }] })).text, /^Saved/);
+  for (let i = 0; i < 3; i++) assert.equal((await minute()).status, 200);
+  assert.match((await claude.use("find_docs", {})).text, /^Possible links[\s\S]*\[Number 3\]\S+ mentions \[Beach\]/);
   assert.ok(!(await claude.use("find_docs", {})).text.includes("Possible link"));
   // Once an hour it looks whether the regular check is due. All is well, so only the owner's page says so.
   assert.equal((await fetch(`${origin}/cdn-cgi/local/scheduled?cron=${encodeURIComponent("* * * * *")}&time=${Date.UTC(2026, 11, 18, 9, 17)}`)).status, 200);
   assert.match((await claude.use("find_docs", {})).text, /^71 documents/); // one more is confidential
   await owner.go("/done", { form: {} });
-  assert.match((await owner.go("/")).text, /compares all your documents daily[^<]*Last time, [^<]*It found all 72 documents in place\./);
+  assert.match((await owner.go("/settings")).text, /Last time, [^<]*found all 72 documents in place\./);
   assert.deepEqual([(await stranger.go("/ok")).status, await (await fetch(`${origin}/ok`)).text()], [200, "ok\n"]);
+  // The settings page: only for the owner, a slip is named, a type moves at once, and an area opens only after a second yes.
+  const area = (html) => /<textarea[^>]*>\n([\s\S]*?)<\/textarea>/.exec(html)[1].replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n));
+  assert.notEqual((await stranger.go("/settings")).status, 200);
+  assert.match((await owner.go("/settings")).text, /name="who health"/);
+  const shown = await owner.go("/settings?text"), was = area(shown.text), version = field(shown.text, "version");
+  assert.equal(was.trim(), SETTINGS.trim());
+  assert.notEqual((await stranger.go("/settings", { form: { text: `${was}- open: x\n`, version } })).status, 200);
+  const slip = await owner.go("/settings", { form: { text: `${was}\n## Search priority\n\n- concepts: lower\n`, version } });
+  assert.match(slip.text, /Not saved yet[\s\S]*concepts[\s\S]*is not a type/);
+  assert.match(area(slip.text), /- concepts: lower/, "what was typed is still there");
+  assert.match((await owner.go("/settings", { form: { text: `${was}\n## Search priority\n\n- concept: lower\n`, version } })).text, /Your settings are saved\./);
+  assert.match(hub.text("_meta/settings.md"), /- concept: lower/);
+  assert.match((await claude.use("find_docs", { query: "pebbles", limit: 3 })).text, /search priority lower/);
+  assert.match((await owner.go("/settings", { form: { text: was, version } })).text, /changed somewhere else/);
+  const next = field((await owner.go("/settings")).text, "version"), opened = was.replace("health (confidential)", "health");
+  assert.match((await owner.go("/settings", { form: { text: opened, version: next } })).text, /No longer confidential: health\./);
+  assert.match(hub.text("_meta/settings.md"), /health \(confidential\)/, "nothing has changed yet");
+  assert.match((await owner.go("/settings", { form: { text: was, version: next } })).text, /Your settings are saved\./);
+  assert.ok(!(await claude.use("find_docs", { query: "pebbles", limit: 3 })).text.includes("search priority"));
   // Only the owner can say that something was seen, and the page never breaks on what it is given.
   assert.notEqual((await stranger.go("/seen", { form: { key: "a" } })).to, "/");
   assert.equal((await owner.go("/seen", { form: { key: "a" } })).to, "/");
-  assert.notEqual((await stranger.go("/no-link", { form: { src: "a", dst: "b" } })).to, "/");
-  assert.equal((await owner.go("/no-link", { form: { src: "a", dst: "b" } })).to, "/");
+  assert.notEqual((await stranger.go("/links", { form: { link: "a > b", answer: "yes" } })).to, "/");
+  assert.equal((await owner.go("/links", { form: { link: "a > b", answer: "yes" } })).to, "/links");
+  // The pages behind the menu, in Cloudflare's own runtime and database.
+  for (const [to, says] of [["/links", /<h1>Suggestions<\/h1>/], ["/suggestions?show=tidy", /<h1>Suggestions<\/h1>/], ["/ais", /<h1>Your AIs<\/h1>/], ["/objects", /switched off/], ["/log", /switched off/], ["/new?type=record", /New record/], ["/types", /New document type/], ["/help", /Where to find things/]]) {
+    assert.match((await owner.go(to)).text, says, to);
+    assert.ok(!says.test((await stranger.go(to)).text), `${to} is for the owner only`);
+  }
   // An AI that still has the old names of the tools can go on.
   assert.match((await claude.use("find_notes", { query: "pebbles", limit: 3 })).text, /Number/);
   assert.match((await claude.use("read_note", { note: "Number 3" })).text, /Pebbles/);
@@ -442,6 +472,102 @@ test("10. starting without the two files: nothing is added, and health stays con
   await owner.go("/setup/files", { form: { files: "add" } });
   await owner.go("/setup/repo?installation_id=5");
   assert.ok(hub.text("_meta/settings.md"));
+});
+
+test("10a. an agent sees what it was granted, and the owner accepts what it suggests", async () => {
+  const shown = await owner.go("/settings"), before = hub.text("_meta/settings.md");
+  const saved = await owner.go("/settings", { form: { version: field(shown.text, "version"), text: `${before.replace(/\n## Objects[\s\S]*$/, "")}\n## Objects\n\n- on\n` } });
+  assert.match(saved.text, /Your settings are saved/, saved.text);
+  const robot = new Ai("Robot", "https://robot.example.com/cb");
+  await robot.register(); await robot.connect(owner);
+  const card = (await owner.go("/ais")).text.split("<h3>Robot</h3>")[1], id = field(card, "id");
+  assert.match(card, /It works alone/);
+  assert.equal((await owner.go("/apps", { form: { id, do: "agent", name: "Robot" } })).status, 303);
+  assert.match((await robot.use("find_docs", { query: "works" })).text, /^Nothing found/);
+  await claude.use("create_doc", { docs: [{ type: "grant", title: "Robot at home", description: "Reads and suggests.", area: "home", body: "For a test.", fields: { agent: "robot", access: "write", areas: ["home"] } }] });
+  const asked = await claude.use("update_doc", { changes: [{ doc: "Robot at home", edits: [{ op: "set", field: "status", value: "given" }] }] });
+  const link = /\/approve\/[\w-]+/.exec(asked.text)[0];
+  assert.match((await owner.go(link)).text, /The agent (?:"|&quot;|&#34;)robot(?:"|&quot;|&#34;) could then read documents, and save or suggest changes/);
+  await owner.go(link, { form: { answer: "yes" } });
+  assert.match((await robot.use("find_docs", { query: "works" })).text, /First day/);
+  assert.match((await robot.use("read_doc", { doc: "Dentist" })).text, /^There is no document with that name or path among the ones you may see/);
+  const change = { changes: [{ doc: "First day", edits: [{ op: "append", text: "An idea." }] }] };
+  assert.match((await robot.use("update_doc", change)).text, /^SUGGESTED, NOT SAVED/);
+  assert.ok(!hub.text("record/first-day.md").includes("An idea."));
+  const mark = /name="id" value="([\w-]+)"> Change/.exec((await owner.go("/suggestions")).text)[1];
+  assert.match((await owner.go("/suggestions", { form: { id: mark, answer: "yes" } })).text, /Accepted/);
+  assert.match(hub.text("record/first-day.md"), /An idea\./);
+  assert.equal((await stranger.go("/suggestions", { form: { id: mark, answer: "yes" } })).status, 401);
+  // One it is refused: 2mem updates and answers in one statement there.
+  assert.match((await robot.use("update_doc", { changes: [{ doc: "First day", edits: [{ op: "append", text: "Another idea." }] }] })).text, /^SUGGESTED/);
+  const second = /name="id" value="([\w-]+)"> Change/.exec((await owner.go("/suggestions")).text)[1];
+  await owner.go("/suggestions", { form: { id: second, answer: "no" } });
+  await claude.use("create_doc", { docs: [{ type: "item", title: "Paint the door", description: "The front door.", area: "home", body: "Green." }] });
+  assert.match((await claude.use("find_docs", { type: "board" })).text, /^\(The text below [^\n]*\)\n\nSuggested by an AI[\s\S]*To do \(1\):\n- \[Paint the door\]/);
+  const log = (await claude.use("find_docs", { type: "event" })).text;
+  assert.match(log, /What happened, newest first/); assert.match(log, /Robot, declined: /); assert.match(log, /Robot, accepted: /); assert.match(log, /Robot, suggested: /); assert.match(log, /the owner: Robot: works alone/);
+  await owner.go("/apps", { form: { id, do: "pause" } });
+  assert.match((await robot.use("find_docs", {})).text, /^NOT DONE\. The person has paused this agent/);
+});
+
+test("10b. saves at the same moment all arrive, and the day's use is counted", async () => {
+  const all = await Promise.all([1, 2, 3, 4, 5].map((n) => claude.use("update_doc", { changes: [{ doc: "First day", edits: [{ op: "append", text: `At once ${n}.` }] }] })));
+  for (const r of all) assert.ok(!r.error &&!/^NOT/.test(r.text), r.text);
+  for (const n of [1, 2, 3, 4, 5]) assert.equal(hub.text("record/first-day.md").split(`At once ${n}.`).length, 2);
+  const card = /free allowance: \d+% used[\s\S]*?<\/details>/.exec((await owner.go("/settings")).text)[0];
+  assert.match((await owner.go("/")).text, /<strong>\d+%<\/strong><span>of today&#39;s allowance used|<strong>\d+%<\/strong><span>of today's allowance used/);
+  assert.match(card, /of 5 million/); assert.match(card, /What took the most: [^<]*(?:searches|saving|your 2mem page)/);
+  assert.ok(!/<li>0% of the rows read from the database: 0 of/.test(card), "Cloudflare's own runtime says how many rows were read");
+});
+
+test("10c. upkeep finds what can be tidied, and the owner's yes does it", async () => {
+  const doc = (title, body, more) => note({ type: "reference", title, body, more });
+  hub.push({ ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`reference/page-${i}.md`, doc(`Page ${i}`, `Words ${i}.`, i < 3 ? "tags:\n  - recipe\n" : "")])), "reference/cake.md": doc("Cake", "Flour. Like Page 7.", "tags:\n  - recipes\n"),
+    "reference/book.md": doc("Book", ["Roof", "Walls", "Pipes"].map((h) => `## ${h}\n\n${`A line about ${h}.\n`.repeat(900)}`).join("\n")) });
+  const minute = () => fetch(`${origin}/cdn-cgi/local/scheduled?cron=${encodeURIComponent("* * * * *")}&time=${Date.UTC(2026, 11, 18, 10, 30)}`);
+  let page = "";
+  for (let i = 0; i < 20 && !page.includes("Use one tag"); i++) { assert.equal((await minute()).status, 200); page = (await owner.go("/suggestions?show=tidy")).text; }
+  for (let i = 0; i < 6; i++) await minute();
+  page = (await owner.go("/suggestions?show=tidy")).text;
+  assert.match((await claude.use("find_docs", {})).text, /for tidying up\. Nothing has been changed\./);
+  const tag = /value="([\w-]+)"> Use one tag/.exec(page)[1], split = /\/approve\/([\w-]+)">Split /.exec(page)[1];
+  assert.equal((await stranger.go("/suggestions", { form: { id: tag, answer: "yes" } })).status, 401);
+  assert.match((await owner.go("/suggestions", { form: { id: tag, answer: "yes" } })).text, /Accepted/);
+  assert.ok(!hub.text("reference/cake.md").includes("recipes"));
+  assert.match((await owner.go(`/approve/${split}`)).text, /2mem suggests this[\s\S]*- Roof\n- Walls\n- Pipes/);
+  await owner.go(`/approve/${split}`, { form: { answer: "yes" } });
+  assert.match(hub.text("reference/book.md"), /This part has a document of its own: \[Book: Roof\]\(\/reference\/book-roof\.md\)/);
+  assert.ok(hub.text("reference/book-roof.md").split("A line about Roof.").length === 901);
+});
+
+test("10d. an agent: a step that is not allowed is refused, a change waits, a brief lists it, and a pause holds", async () => {
+  const chief = new Ai("Chief", "https://chief.example.com/cb");
+  await chief.register(); await chief.connect(owner);
+  const id = field((await owner.go("/ais")).text.split("<h3>Chief</h3>")[1], "id");
+  await owner.go("/apps", { form: { id, do: "agent", name: "Chief" } });
+  const made = await claude.use("create_doc", { docs: [{ type: "grant", title: "Chief at home", description: "Helps and briefs.", area: "home", body: "For a test.", fields: { agent: "chief", access: "write", types: ["suggestion", "item", "record"] } },
+    { type: "item", title: "Clean the gutter", description: "Before winter.", area: "home", body: "Both sides.", fields: { agent: "chief" } }] });
+  assert.match(made.text, /^Saved/);
+  const link = /\/approve\/[\w-]+/.exec((await claude.use("update_doc", { changes: [{ doc: "Chief at home", edits: [{ op: "set", field: "status", value: "given" }] }] })).text)[0];
+  assert.match((await owner.go(link)).text, /It would also see every suggestion that waits for you/);
+  await owner.go(link, { form: { answer: "yes" } });
+  const move = (value) => chief.use("update_doc", { changes: [{ doc: "Clean the gutter", edits: [{ op: "set", field: "status", value }] }] });
+  assert.match((await move("done")).text, /^Saved/);
+  const wrong = await move("waiting");
+  assert.ok(wrong.error && /^NOT/.test(wrong.text) && /done/.test(wrong.text), wrong.text);
+  assert.match(hub.text("item/clean-the-gutter.md"), /status: done/);
+  assert.match((await chief.use("update_doc", { changes: [{ doc: "First day", edits: [{ op: "append", text: "From the chief." }] }] })).text, /^SUGGESTED, NOT SAVED/);
+  assert.ok(!hub.text("record/first-day.md").includes("From the chief."));
+  const brief = (await chief.use("find_docs", { type: "suggestion" })).text, name = /suggestion:[\w-]+(?= from Chief)/.exec(brief)[0];
+  assert.match(brief, /You cannot answer for them/);
+  const answer = { changes: [{ doc: name, edits: [{ op: "set", field: "status", value: "accepted" }] }] };
+  await chief.use("update_doc", answer);
+  assert.ok(!hub.text("record/first-day.md").includes("From the chief."));
+  assert.ok(!(await claude.use("update_doc", answer)).error);
+  assert.match(hub.text("record/first-day.md"), /From the chief\./);
+  await owner.go("/apps", { form: { id, do: "pause" } });
+  assert.match((await move("active")).text, /^NOT DONE\. The person has paused this agent/);
+  assert.match(hub.text("item/clean-the-gutter.md"), /status: done/);
 });
 
 test("11. strangers cannot fill the database with apps", async () => {

@@ -132,7 +132,7 @@ test("a search that reaches the limit says so, and how far back it went", async 
   sv.db.db.exec("UPDATE documents SET updated = '2026-02-01' WHERE path = 'decision/summer.md'");
   sv.db.db.exec("UPDATE documents SET updated = '2026-03-04' WHERE path = 'decision/new-car.md'");
   const { v } = await sv.db.prepare("SELECT v FROM meanings WHERE path = 'decision/new-car.md'").first();
-  await sv.db.prepare("UPDATE meanings SET v = ? WHERE path = 'decision/new-car.md'").bind(v.repeat(MOST)).run();
+  await sv.db.prepare("UPDATE meanings SET v = ?, rough = NULL WHERE path = 'decision/new-car.md'").bind(v.repeat(MOST)).run();
 
   const said = /^Tell the person: this search reached its limit\. .* most recently changed document, back to 2026-03-04\. 1 other document was searched by words only/;
   assert.match(await call("find_docs", { query: "holiday" }), said); // nothing found

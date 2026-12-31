@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as M from "../src/map.js";
 import * as N from "../src/note.js";
-import { answerAsk } from "../src/save.js";
+import { answerAsk, changeSettings, readSettings } from "../src/save.js";
 import { loadMeta } from "../src/store.js";
 import { callTool } from "../src/tools.js";
 import { note, service } from "./fakes.js";
@@ -40,12 +40,23 @@ test("changing the list of areas never opens a confidential area by accident", a
 });
 
 test("the owner is told what a change of areas opens and what it leaves closed", async () => {
-  const sv = await service({});
-  const { text } = await call(sv, "update_doc", { changes: [{ doc: "/_meta/settings.md", edits: [{ op: "replace", find: "- health (confidential): medical", with: "- health: medical" }] }] });
-  const id = /approve\/(\S+)/.exec(text)[1];
-  assert.match((await sv.db.prepare("SELECT detail FROM asks WHERE id = ?").bind(id).first()).detail, /No longer confidential: health/);
-  const again = await call(sv, "update_doc", { changes: [{ doc: "/_meta/settings.md", edits: [{ op: "replace", find: "- health (confidential): medical", with: "- body (confidential): medical" }] }] });
-  assert.match((await sv.db.prepare("SELECT detail FROM asks WHERE id = ?").bind(/approve\/(\S+)/.exec(again.text)[1]).first()).detail, /No longer an area: health\. Documents still in it stay confidential/);
+  const sv = await service({ "record/doc.md": note({ type: "record", title: "Doc", area: "health", body: "secretword" }) });
+  const change = async (to, more) => {
+    const s = await sv.session({ app: undefined }), { text, version } = await readSettings(s);
+    return changeSettings(s, { text: text.replace(/- .*medical/, to), version, ...more });
+  };
+  const seen = async () => (await call(sv, "find_docs", { query: "secretword" })).text.includes("/record/doc.md");
+  const before = sv.hub.commits.length;
+  assert.match((await change("- body (confidential): medical")).text, /No longer an area: health\. Documents still in it stay confidential/);
+  assert.equal(await seen(), false);
+  await change("- health (confidential): medical");
+  assert.deepEqual(await change("- health: medical"), { opens: ["health"] });
+  assert.equal(sv.hub.commits.length, before + 2, "nothing is saved before the second yes");
+  assert.equal(await seen(), false);
+  assert.match((await change("- health: medical", { sure: true })).text, /^Your settings are saved\.\n\n/);
+  assert.equal(await seen(), true);
+  assert.match(sv.hub.commits.at(-1).message ?? "", /By the owner, on the 2mem page/);
+  await assert.rejects(change("- health: other", { version: "0".repeat(40) }), /changed somewhere else since you opened this page/);
 });
 
 test("titles, tags and areas in any language", async () => {

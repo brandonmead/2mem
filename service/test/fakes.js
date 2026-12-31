@@ -13,9 +13,9 @@ export class FakeD1 {
       const st = this.db.prepare(sql);
       // D1 accepts ?1-style numbers; Node wants those as named values.
       const bound = /\?\d/.test(sql) ? [Object.fromEntries(args.map((a, i) => [`?${i + 1}`, a]))] : args;
-      if (/^\s*(SELECT|WITH)/i.test(sql)) return { results: st.all(...bound), meta: { changes: 0 } };
-      const r = st.run(...bound);
-      return { results: [], meta: { changes: Number(r.changes) } };
+      if (/^\s*(SELECT|WITH)|\bRETURNING\b/i.test(sql)) { const results = st.all(...bound); return { results, meta: { changes: 0, rows_read: results.length, rows_written: 0 } }; }
+      const n = Number(st.run(...bound).changes);
+      return { results: [], meta: { changes: n, rows_read: 0, rows_written: n } };
     };
     return {
       bind: (...a) => {
@@ -133,7 +133,9 @@ export class FakeGitHub {
       const { input } = v;
       this.beforeCommit?.();
       if (input.expectedHeadOid !== this.now.oid) {
-        return { data: null, errors: [{ type: "STALE_DATA", message: `Expected branch to point to "${input.expectedHeadOid}" but it did not. Pull and try again.` }] };
+        // GitHub has two ways to say it. The first is what it answered to three real saves in December 2026.
+        return { data: null, errors: [this.olderWords ? { type: "STALE_DATA", message: `Expected branch to point to "${input.expectedHeadOid}" but it did not. Pull and try again.` }
+          : { message: `is at ${this.now.oid} but expected ${input.expectedHeadOid}` }] };
       }
       const changes = Object.fromEntries([
         ...input.fileChanges.additions.map((a) => [a.path, Buffer.from(a.contents, "base64").toString()]),
@@ -170,12 +172,12 @@ export async function service(files = {}, app = {}) {
   const hub = new FakeGitHub({ "README.md": "# Documents\n", "_meta/settings.md": SETTINGS, ...files });
   const db = new FakeD1();
   await loadMeta(db);
-  await db.prepare("INSERT INTO apps (id, client, name, host, confidential, created) VALUES ('a1', 'c1', 'Claude', 'claude.ai', 1, 0)").run();
+  await db.prepare("INSERT INTO apps (id, client, name, host, confidential, created, heard) VALUES ('a1', 'c1', 'Claude', 'claude.ai', 1, 0, unixepoch())").run();
   return { hub, db, async session(over = {}) {
     const meta = await loadMeta(db);
     const state = { app: { clientId: "Iv1.test", slug: "2mem-test", pem: PEM }, repo: { id: 7, full: hub.full, branch: "main", installation: 5 }, token: meta.token && JSON.parse(meta.token) };
     return {
-      db, meta, areas: JSON.parse(meta.areas ?? "[]"), origin: "https://my.example.com", open: false, app: { id: "a1", name: "Claude", confidential: true, ...app },
+      db, meta, areas: JSON.parse(meta.areas ?? "[]"), types: JSON.parse(meta.types ?? "[]"), processes: JSON.parse(meta.processes ?? "[]"), origin: "https://my.example.com", open: false, app: { id: "a1", name: "Claude", confidential: true, ...app },
       gh: new GitHub({ db, state, fetcher: hub.fetcher }), ...over,
     };
   } };
