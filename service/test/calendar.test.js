@@ -297,9 +297,9 @@ test("every date in a period, for planning: all of a series, or only its next on
   assert.match(r.text, /"Teeth": It shows only its next date/);
   const text = await t.list({ from: day(0), until: day(70) });
   assert.deepEqual(dated(text), [`${day(3)} Board`, `${day(4)} Filter`, `${day(6)} Pool`, `${day(7)} Call`, `${day(8)} Teeth`, `${day(33)} Board`, `${day(46)} Pool`, `${day(50)} Trip`, `${day(63)} Board`]);
-  assert.match(text, /^9 dates from/); assert.match(text, /one date at a time, and have more dates in this period: "Filter", every 20 days; "Call", every 30 days\./); assert.match(text, /no date yet: "Minutes", 5 days after "Board" is done/); assert.match(text, /look in the person's own calendar too/); assert.ok(!/secret/i.test(text));
+  assert.match(text, /^9 dates from/); assert.match(text, /one date at a time, and have more dates in this period: \[Filter\]\(\/event\/filter\.md\), every 20 days; \[Call\]\(\/event\/call\.md\), every 30 days\./); assert.match(text, /no date yet: \[Minutes\]\(\/event\/minutes\.md\), 5 days after "Board" is done/); assert.match(text, /look in the person's own calendar too/); assert.ok(!/secret/i.test(text));
   // A later period has nothing of what shows one at a time, and says so.
-  const later40 = await t.list({ from: day(40), until: day(70) }); assert.deepEqual(dated(later40), [`${day(46)} Pool`, `${day(50)} Trip`, `${day(63)} Board`]); assert.match(later40, /"Filter", every 20 days/);
+  const later40 = await t.list({ from: day(40), until: day(70) }); assert.deepEqual(dated(later40), [`${day(46)} Pool`, `${day(50)} Trip`, `${day(63)} Board`]); assert.match(later40, /\[Filter\]\(\/event\/filter\.md\), every 20 days/);
   assert.deepEqual(dated(await t.list({ until: day(70), fields: { kind: "meeting" } })), [`${day(3)} Board`, `${day(7)} Call`, `${day(33)} Board`, `${day(63)} Board`]);
   assert.deepEqual(dated(await t.list({ until: day(70), limit: 2, page: 2 })), [`${day(6)} Pool`, `${day(7)} Call`]);
   assert.equal(dated(await t.list({ from: day(0), limit: 50, fields: { kind: "meeting" } })).filter((x) => x.endsWith("Board")).length, 13);

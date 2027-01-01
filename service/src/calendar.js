@@ -75,8 +75,8 @@ export async function period(s, f, from, until, limit, skip, line) {
   });
   const names = (list, say) => `${list.slice(0, 10).map(say).join("; ")}${list.length > 10 ? `; and ${list.length - 10} more` : ""}`;
   const notes = [
-    found.single.length && `These show one date at a time, and have more dates in this period: ${names(found.single, (d) => `"${d.title}", ${d.f.repeats}`)}.`,
-    found.waiting.length && `These have no date yet: ${names(found.waiting, (d) => `"${d.title}", ${comesBack(d) || "no date"}`)}.`,
+    found.single.length && `These show one date at a time, and have more dates in this period: ${names(found.single, (d) => `[${d.title}](/${d.path}), ${d.f.repeats}`)}.`,
+    found.waiting.length && `These have no date yet: ${names(found.waiting, (d) => `[${d.title}](/${d.path}), ${comesBack(d) || "no date"}`)}.`,
     found.cut && "There are more than 2mem can work out at once. Ask for a shorter period.",
     `This is only what 2mem knows${kind ? `, and only the kind ${kind}` : ""}. Before you plan something, look in the person's own calendar too, if you can. A time of day is in the text of an event.`,
   ].filter(Boolean);

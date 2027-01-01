@@ -700,11 +700,17 @@ async function advice(s, notes, texts, warnings, write) {
   // code where it is now.
   const loose = s.loose = notes.flatMap((n, i) => { const fresh = n.fields.type === "original" ? [] : N.inBrackets(texts[i] ?? "").filter((t) => !s.made?.has(t)); return fresh.length ? N.titleLinks(n.body, new Set(fresh)) : []; }).slice(0, 5);
   if (loose.length) out.push(`Note: left as plain text, because 2mem found no single document to link to under that name: ${loose.map((t) => `[[${t}]]`).join(", ")}. Check the title, or write the link as [Title](/path.md).`);
-  const text = texts.join("\n\n"), bare = N.bareLinks(text).slice(0, 5);
-  if (bare.length) {
-    const titles = await M.titlesOf(s, bare);
-    out.push(`Note: named in the text but not linked: ${bare.map((p) => `/${p}`).join(", ")}. ${titles.size
-      ? `Fix it now with update_doc: ${[...titles.values()].map((t) => N.asLink(text, t)).join("; ")}.` : "Write a link as [Title](/path.md)."}`);
+  // A path by itself is only pointed out when it is new, is not code where it is now, and there is such a document. About one that
+  // this AI may not see, nothing is said.
+  const text = texts.join("\n\n"), written = N.bareLinks(text), alone = [...new Set(notes.flatMap((n, i) => {
+    const fresh = n.fields.type === "original" ? [] : N.barePaths(texts[i] ?? "").filter((p) => p !== n.path && !written.includes(p)), all = fresh.length ? N.barePaths(n.body) : [];
+    return fresh.filter((p) => all.includes(p));
+  }))], there = alone.length ? await M.titlesOf({ ...s, open: false }, alone) : new Map();
+  const bare = [...written, ...alone.filter((p) => there.has(p))], shown = bare.slice(0, 5);
+  if (shown.length) {
+    const titles = new Map([...there, ...(written.length ? await M.titlesOf(s, written) : [])]), known = shown.filter((p) => titles.has(p));
+    out.push(`Note: named in the text but not linked: ${shown.map((p) => `/${p}`).join(", ")}${bare.length > 5 ? `, and ${bare.length - 5} more, which find_docs with problems lists` : ""}. ${known.length
+      ? `Fix it now with update_doc: ${known.map((p) => N.asLink(notes.find((n) => n.body.includes(`/${p}`))?.body ?? text, titles.get(p))).join("; ")}.` : "Write a link as [Title](/path.md)."}`);
   }
   for (const n of notes) if (s.places?.has(n.path) && !["done", "dropped", "suggested"].includes(n.fields.status)) out.push(`"${n.fields.title}" is number ${s.places.get(n.path).place} in the person's order now.`);
   for (const note of notes) {

@@ -525,11 +525,16 @@ export const titlesOf = async (s, paths) => new Map((await s.db.prepare(`SELECT 
 /** Notes that name another note with its address but without a link, and what to write instead. Originals stay word for word. */
 export async function bareMentions(s) {
   const { results } = await s.db.prepare(`SELECT d.path, d.title, s.text FROM sections s JOIN documents d ON d.path = s.path
-    WHERE s.text GLOB '*[^]](/*.md)*' AND d.type <> 'original' AND ${visible(s)} ORDER BY d.path, s.n LIMIT 300`).all();
-  const found = results.flatMap((r) => N.bareLinks(r.text).map((to) => ({ ...r, to })));
+    WHERE (s.text GLOB '*[^]](/*.md*' OR s.text GLOB '*[ *"''_|,;:\`' || char(9, 10) || ']/[a-zA-Z0-9_]*.md*' OR s.text GLOB '/[a-zA-Z0-9_]*.md*') AND d.type <> 'original' AND ${visible(s)} ORDER BY d.path, s.n LIMIT 300`).all();
+  const found = results.flatMap((r) => { const written = N.bareLinks(r.text); return [...written.map((to) => ({ ...r, to })), ...N.barePaths(r.text).filter((to) => to !== r.path && !written.includes(to)).map((to) => ({ ...r, to, alone: true }))]; });
   if (!found.length) return [];
-  const titles = await titlesOf(s, found.map((f) => f.to));
-  return found.filter((f) => titles.has(f.to)).map((f) => ({ path: f.path, title: f.title, fix: N.asLink(f.text, titles.get(f.to)) }));
+  // The title of a confidential document is not offered for a text that may be open to all.
+  const [titles, open] = await Promise.all([false, true].map((alone) => { const some = found.filter((f) => !!f.alone === alone); return some.length ? titlesOf(alone ? { ...s, open: false } : s, some.map((f) => f.to)) : new Map(); }));
+  // Once for each document, however many of its parts name the same one: an edit that fits two places is refused.
+  return [...Map.groupBy(found, (f) => `${f.path} ${f.to}`).values()].flatMap((all) => {
+    const [f] = all, to = all.map((x) => (x.alone ? open : titles).get(x.to)).find(Boolean);
+    return to ? [{ path: f.path, title: f.title, fix: `${N.asLink(all.map((x) => x.text).join("\n"), to)}${all.length > 1 ? `, in ${all.length} parts of the text` : ""}` }] : [];
+  });
 }
 
 /**

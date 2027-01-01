@@ -545,7 +545,7 @@ test("10d. an agent: a step that is not allowed is refused, a change waits, a br
   await chief.register(); await chief.connect(owner);
   const id = field((await owner.go("/ais")).text.split("<h3>Chief</h3>")[1], "id");
   await owner.go("/apps", { form: { id, do: "agent", name: "Chief" } });
-  const made = await claude.use("create_doc", { docs: [{ type: "grant", title: "Chief at home", description: "Helps and briefs.", area: "home", body: "For a test.", fields: { agent: "chief", access: "write", types: ["suggestion", "item", "record"] } },
+  const made = await claude.use("create_doc", { docs: [{ type: "grant", title: "Chief at home", description: "Helps and briefs.", area: "home", body: "For a test.", fields: { agent: "chief", access: "write", types: ["suggestion", "item", "record", "announcement"] } },
     { type: "item", title: "Clean the gutter", description: "Before winter.", area: "home", body: "Both sides.", fields: { agent: "chief" } }] });
   assert.match(made.text, /^Saved/);
   const link = /\/approve\/[\w-]+/.exec((await claude.use("update_doc", { changes: [{ doc: "Chief at home", edits: [{ op: "set", field: "status", value: "given" }] }] })).text)[0];
@@ -565,6 +565,17 @@ test("10d. an agent: a step that is not allowed is refused, a change waits, a br
   assert.ok(!hub.text("record/first-day.md").includes("From the chief."));
   assert.ok(!(await claude.use("update_doc", answer)).error);
   assert.match(hub.text("record/first-day.md"), /From the chief\./);
+  // One announcement: told once, answered in a chat and on the page. Cloudflare's own database has to do the sums in it.
+  const heard = async () => (await claude.use("find_docs", { type: "item" })).text, TELLS = /Chief has something for them/;
+  assert.match((await chief.use("save_record", { announcement: { text: "The gutter man comes at 2.", docs: ["Clean the gutter"] } })).text, /^The announcement is set/);
+  const first = await heard();
+  assert.match(first, TELLS); assert.match(first, /"The gutter man comes at 2\."\nGive the person this link with it: \[Clean the gutter\]\(http[^)\s]+\/blob\/[^)\s]+\/item\/clean-the-gutter\.md\)/); assert.doesNotMatch(await heard(), TELLS);
+  const one = /"id": "(\w+)"/.exec(first)[1];
+  assert.match((await owner.go("/")).text, /The gutter man comes at 2\.[\s\S]*>Seen<[\s\S]*>Tomorrow</);
+  await owner.go("/announcement", { form: { id: one, answer: "tomorrow" } });
+  assert.match((await owner.go("/")).text, /Comes back \d{4}-\d\d-\d\d, from Chief/); assert.doesNotMatch(await heard(), TELLS);
+  assert.match((await claude.use("save_record", { announcement: { id: one, answer: "done" } })).text, /^Written down: done/);
+  assert.match((await chief.use("find_docs", { type: "announcement" })).text, /The person answered "done"/);
   await owner.go("/apps", { form: { id, do: "pause" } });
   assert.match((await move("active")).text, /^NOT DONE\. The person has paused this agent/);
   assert.match(hub.text("item/clean-the-gutter.md"), /status: done/);

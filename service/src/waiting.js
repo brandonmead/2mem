@@ -46,6 +46,8 @@ export async function whilePaused(wait, s, tool, args = {}) {
   const change = !["find_docs", "read_doc"].includes(tool);
   if (!wait?.kv || !wait.app) return { text: tellPaused.lost(change), error: true };
   if (!change) return { text: tellPaused.read(await count(wait)), error: true };
+  // It is about now. Hours later it could take the place of a newer one.
+  if (args?.announcement) return { text: tellPaused.held("An announcement, or the answer to one, is not kept for later."), error: true };
   try { checkInput(tool, args); } catch (e) {
     if (!(e instanceof N.Refusal)) throw e;
     return { text: tellPaused.refused(e.message), error: true };

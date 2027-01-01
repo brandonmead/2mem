@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import pkg from "../package.json" with { type: "json" };
 import { catchUp, fullText, oneSection } from "../src/map.js";
-import { findSection, isConfidential, parse, slug, split } from "../src/note.js";
+import { barePaths, findSection, isConfidential, parse, slug, split } from "../src/note.js";
 import { answerAsk, datedTitle } from "../src/save.js";
 import { SignInStore } from "../src/store.js";
 import { callTool } from "../src/tools.js";
@@ -106,6 +106,54 @@ test("a document named in the text without a link is pointed out, and a real lin
   const listed = await problems();
   assert.match(listed, /not linked \(1\)[\s\S]*Cellar/);
   assert.doesNotMatch(listed, /Attic|Porch|Roof|gift/);
+});
+
+test("which paths in a text are a document without a link", () => {
+  const P = "/reference/tools.md", yes = [P, `See ${P}.`, `See \`${P}\`, and more.`, `(see ${P})`, `**${P}**`, `- ${P}: for the garden`, `| ${P} | x |`, `"${P}"`, `\`a\` and \`${P}\` and \`b\``, `The plan, ${P}, is old.\n\n\`\`\`\nx\n\`\`\``];
+  for (const text of yes) assert.deepEqual(barePaths(text), ["reference/tools.md"], text);
+  const no = [`[Tools](${P})`, `[${P}](${P})`, `[\`${P}\`](${P})`, `[Tools][1]\n\n[1]: ${P}`, `\`\`\`\nopen ${P}\n\`\`\``, `\`cat ${P}\``, `<!-- ${P} -->`, `https://x.example/main${P}`, `<${P}>`, `reference/tools.md`, `~${P}`, `${P}x`, `${P}#part`, `${P}/more`, "and/or.", ""];
+  for (const text of no) assert.deepEqual(barePaths(text), [], text);
+  const began = Date.now(); barePaths(`${"/a".repeat(50_000)} ${"(/".repeat(50_000)} ${"`/a.md` ".repeat(10_000)}`); assert.ok(Date.now() - began < 1500);
+});
+
+test("a path by itself, also as code, is pointed out when there is such a document, and the edit it offers works", async () => {
+  const sv = await setup();
+  const add = async (title, body, over) => (await call(sv, "create_doc", { docs: [{ type: "concept", title, description: "Where things are.", area: "home", body }] }, over)).text;
+  const problems = async (over) => (await call(sv, "find_docs", { problems: true }, over)).text, link = "[Tools](/reference/tools.md)";
+  for (const [title, as] of [["Shed", "`/reference/tools.md`"], ["Barn", "/reference/tools.md"]]) {
+    const said = await add(title, `All of it is in ${as}.`), fix = `replace "${as}" with "${link}"`;
+    assert.match(said, /^Saved|^Created/); assert.ok(said.includes(`named in the text but not linked: /reference/tools.md. Fix it now with update_doc: ${fix}.`), said);
+    assert.ok((await problems()).includes(`- In [${title}](/concept/${title.toLowerCase()}.md): ${fix}`));
+    const fixed = await call(sv, "update_doc", { changes: [{ doc: title, edits: [{ op: "replace", find: as, with: link }] }] });
+    assert.ok(/^Saved/.test(fixed.text) && !fixed.text.includes("not linked"), fixed.text); assert.equal(await problems(), "No documents match.");
+  }
+  // Nothing is said about a document that is not there, about a confidential one, about itself, and about code that was there.
+  for (const [title, body] of [["Roof", "See /concept/nowhere.md."], ["Porch", "See /concept/secret-gift.md."], ["Self", "This is /concept/self.md."], ["Code", "```\nopen HERE\n```"]]) assert.ok(!(await add(title, body)).includes("not linked"), title);
+  assert.ok(!(await call(sv, "update_doc", { changes: [{ doc: "Code", edits: [{ op: "replace", find: "HERE", with: "/reference/tools.md" }] }] })).text.includes("not linked"));
+  assert.equal(await problems(), "No documents match.");
+  // Also not while confidential documents are open: its title would end up in a text that is open to all.
+  assert.ok(!(await add("Gate", "See /concept/secret-gift.md too.", { open: true })).includes("not linked")); assert.doesNotMatch(await problems({ open: true }), /In \[(?:Gate|Porch)\]/);
+  // The list finds every way of writing one that a save finds, and not the links.
+  const ways = ["/reference/tools.md", "`/reference/tools.md`", "(/reference/tools.md, old)", "**/reference/tools.md**", "a:\n/reference/tools.md", "'/reference/tools.md'", "|/reference/tools.md|"];
+  for (const [i, way] of ways.entries()) assert.ok((await add(`Way ${i}`, way)).includes("not linked"), way);
+  await add("Good", "See [Tools](/reference/tools.md) and / or [the tools](/reference/tools.md)."); const all = await problems();
+  for (const i of ways.keys()) assert.ok(all.includes(`In [Way ${i}]`), ways[i]); assert.ok(!all.includes("In [Good]"));
+  // A file made on GitHub can begin with it, right after the header.
+  await sv.db.prepare("UPDATE sections SET text = ? WHERE path = 'concept/good.md'").bind("/reference/tools.md has it").run(); assert.ok((await problems()).includes("In [Good]"));
+  await sv.db.prepare("UPDATE sections SET text = 'x' WHERE path = 'concept/good.md'").run();
+  for (const i of ways.keys()) await sv.db.prepare("UPDATE sections SET text = 'x' WHERE path = ?").bind(`concept/way-${i}.md`).run();
+  // Named twice: an edit that fits two places would be refused, so none is offered, and the list has the document once.
+  const P = "`/reference/tools.md`", how = `write the link to /reference/tools.md as ${link}`;
+  assert.ok((await add("Twice", `# One\n\nSee ${P}.\n\n# Two\n\nSee ${P}.`)).includes(`Fix it now with update_doc: ${how}.`));
+  const twice = await problems(); assert.ok(twice.includes(`not linked (1)`) && twice.includes(`- In [Twice](/concept/twice.md): ${how}, in 2 parts of the text`), twice);
+  await call(sv, "update_doc", { changes: [{ doc: "Twice", edits: [{ op: "replace", find: `# One\n\nSee ${P}`, with: `# One\n\nSee ${link}` }] }] });
+  assert.ok((await call(sv, "update_doc", { changes: [{ doc: "Twice", edits: [{ op: "append", text: "And /reference/tools.md too." }] }] })).text.includes(how));
+  await call(sv, "update_doc", { changes: [{ doc: "Twice", edits: [{ op: "replace", find: P, with: link }, { op: "replace", find: "And /reference/tools.md", with: `And ${link}` }] }] });
+  assert.equal(await problems(), "No documents match.");
+  // An edit elsewhere in a document does not bring up what was there before.
+  await add("Loft", "Look in /reference/tools.md.\n\nOld.");
+  assert.ok(!(await call(sv, "update_doc", { changes: [{ doc: "Loft", edits: [{ op: "replace", find: "Old.", with: "New." }] }] })).text.includes("not linked"));
+  assert.match(await problems(), /not linked \(1\)[\s\S]*In \[Loft\]/);
 });
 
 test("an original that names a document without a link is left as it is", async () => {

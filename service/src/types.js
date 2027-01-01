@@ -12,7 +12,7 @@ export const isProcessFile = (path) => /^_meta\/processes\/[^/]+\.md$/.test(path
 export const MAX_TYPES = 30;
 const MAX_FILE = 20_000;
 /** The types of 2mem's own objects, see ledger.js. Their names are never free, or switching it on could clash with an own type. */
-export const LEDGER_NAMES = ["item", "assignment", "card", "connection", "approval", "grant", "event", "log", "process", "suggestion", "board"];
+export const LEDGER_NAMES = ["item", "assignment", "card", "connection", "approval", "grant", "event", "log", "process", "suggestion", "announcement", "board"];
 
 const NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, FIELD = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 /** What a field can hold, and how to say that it does not. */

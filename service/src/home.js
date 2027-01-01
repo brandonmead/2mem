@@ -1,7 +1,7 @@
 // The owner's first page after the setup, and what used to be on it: the suggestions and the connected AIs. The first page is
 // for what needs the owner now. What can wait has a page of its own, with a number in the menu.
 import { event, suggestionTabs, task } from "./manage.js";
-import { MAY, aiSteps, alerts, connectMore, connectedAIs, documentsPart, html, page, suggestedBy, tidyUp, unusedGrants, updatePart, useCard } from "./pages.js";
+import { MAY, aiSteps, alerts, connectMore, connectedAIs, documentsPart, html, links, page, suggestedBy, tidyUp, unusedGrants, updatePart, useCard } from "./pages.js";
 import { localDay, localTime } from "./time.js";
 
 const often = { daily: "Every day", weekly: "Every week", monthly: "Every month", off: "Switched off" };
@@ -29,10 +29,17 @@ const comingUp = (d) => d.soon?.total > 0 && html`<section><h2>Coming up <span c
 /** Most suggestions can wait for weeks. One that is about to end cannot. */
 const ending = (d, at = Date.now() / 1000) => d.waiting.changes > 0 &&d.waiting.ends < at + SOON && html`<section><p><strong>A suggestion from one of your agents ends on ${localDay(new Date(d.waiting.ends * 1000).toISOString(), d.zone)}.</strong> After that it is gone. <a href="/suggestions?show=agents">Look at it</a>.</p></section>`;
 
+/** The one thing an agent wants the owner to know. It is the agent's text, and the page says so. */
+const announcement = (a, d) => a && (a.again ? html`<section><p class="soft">Comes back ${a.again}, from ${a.by}: ${a.text}</p></section>`
+  : html`<section><h2>${a.by} <span class="soft">${a.when}</span></h2><p><strong>${a.text}</strong></p>
+${a.step && html`<p>First step: ${a.step}</p>`}${a.docs.length > 0 && html`<p>${links(d, a.docs)}</p>`}
+<form method="post" action="/announcement"><input type="hidden" name="id" value="${a.id}"><button name="answer" value="seen">Seen</button> <button name="answer" value="done" class="plain">Done</button> <button name="answer" value="later" class="plain">In 3 hours</button> <button name="answer" value="tomorrow" class="plain">Tomorrow</button></form>
+<p class="soft">An AI wrote this. ${a.until ? `It is shown until ${a.until}, or until you answer.` : "Your AIs repeat it until you answer."}</p></section>`);
+
 export function mainPage(d, more) {
   const urgent = alerts(d), ends = ending(d), trouble = d.unread?.headers.length > 0 || d.aside?.length > 0, documents = documentsPart(d, html`<p><a class="button plain" href="/new">Write a document yourself</a></p>`);
-  const calm = !urgent.trim() && !ends && !trouble && !(d.stray > 0) && !d.newer && !d.use?.saving && d.apps.length > 0 && !d.pressing?.total && !d.soon?.total;
-  return page("Your 2mem", html`${urgent}${ends}
+  const calm = !urgent.trim() && !ends && !trouble && !(d.stray > 0) && !d.newer && !d.use?.saving && d.apps.length > 0 && !d.pressing?.total && !d.soon?.total && (!d.announcement || !!d.announcement.again);
+  return page("Your 2mem", html`${urgent}${announcement(d.announcement, d)}${ends}
 ${calm && html`<section><p><strong>Nothing needs you right now.</strong></p></section>`}
 ${d.apps.length === 0 && html`<section><h2>No AI is connected</h2><p>Nothing can reach your documents now. To connect an AI again:</p>${aiSteps(d.origin)}</section>`}
 ${trouble && documents}

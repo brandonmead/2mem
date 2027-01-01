@@ -1,6 +1,6 @@
 // The pages the owner sees. Everything put into a page is escaped unless it was made here.
 import { LIMITS } from "./agents.js";
-import { PRIORITIES, noTools } from "./note.js";
+import { PRIORITIES, noTools, webAddress } from "./note.js";
 import { localDay, localTime, timeOfDay } from "./time.js";
 
 class Html extends String {}
@@ -112,6 +112,12 @@ export const confirmPage = ({ repo, count, bare }) => page("Is this the right re
 <p>2mem would ${!bare && "add a settings file and then "}read and save documents there. It leaves the other files alone.</p>
 <form method="post" action="/setup/use"><button>Yes, use this repository</button></form> <a class="button plain" href="/?choose">Choose another one</a></section>`);
 
+/** A document of the owner, as a link that opens it. They should never have to look for one that a page names. */
+export const file = (d, path) => webAddress(`${d.github}/${d.repo.full}/blob/${d.repo.branch}`, path);
+export const open = (d, path, title) => html`<a href="${file(d, path)}" target="_blank" rel="noopener">${title}</a>`;
+const MOST_LINKS = 12;
+export const links = (d, docs) => html`${docs.slice(0, MOST_LINKS).map((x, i) => html`${i > 0 && ", "}${open(d, x.path, x.title)}`)}${docs.length > MOST_LINKS && ` and ${docs.length - MOST_LINKS} more`}`;
+
 /** A file name as part of an address. People give their own files names with a # or a ?. */
 const inAddress = (path) => path.split("/").map(encodeURIComponent).join("/");
 
@@ -195,11 +201,14 @@ const becomeAgent = (a) => html`<details><summary>Does it work alone?</summary><
 /** Marks everything in one form. The script shows it; without the script it would do nothing. */
 const everything = (rows) => rows > 1 && html`<p data-every hidden><label><input type="checkbox"> <strong>Choose all ${rows}</strong></label></p>`;
 
+/** The documents a suggestion is about. One that it would make does not exist yet. */
+const about = (d, a) => a.docs?.length > 0 && html`<br>${a.docs.length > 1 ? "Documents" : "Document"}: ${links(d, a.docs)}`;
+
 /** What agents would like to change. What only the owner can allow is opened one by one, so that it is read first. */
 export const suggestedBy =(d) => { const some = d.suggested.filter((a) => !a.strict), strict = d.suggested.filter((a) => a.strict); return html`<section><h2>Suggested by your agents</h2><p>Nothing of this has happened yet. A suggestion waits for up to 30 days.</p>
-${strict.length > 0 && html`<p>Open these to answer them:</p><ul>${strict.map((a) => html`<li><a href="/approve/${a.id}">${a.title}</a> <span class="soft">${a.name}, ${dayOf(a.created, d)}</span></li>`)}</ul>`}
-${some.length + d.items.length > 0 && html`<form method="post" action="/suggestions"><input type="hidden" name="show" value="agents">${everything(some.length + d.items.length)}${some.map((a) => html`<p><label><input type="checkbox" name="id" value="${a.id}"> ${a.title}</label> <span class="soft">${a.name}, ${dayOf(a.created, d)}. <a href="/approve/${a.id}">See the text</a></span></p>`)}
-${d.items.map((i) => html`<p><label><input type="checkbox" name="item" value="/${i.path}"> Task: ${i.title}</label> <span class="soft">${i.description}</span></p>`)}<button name="answer" value="yes">Accept what I marked</button><button class="plain" name="answer" value="no">Refuse what I marked</button></form>`}</section>`; };
+${strict.length > 0 && html`<p>Open these to answer them:</p><ul>${strict.map((a) => html`<li><a href="/approve/${a.id}">${a.title}</a> <span class="soft">${a.name}, ${dayOf(a.created, d)}${about(d, a)}</span></li>`)}</ul>`}
+${some.length + d.items.length > 0 && html`<form method="post" action="/suggestions"><input type="hidden" name="show" value="agents">${everything(some.length + d.items.length)}${some.map((a) => html`<p><label><input type="checkbox" name="id" value="${a.id}"> ${a.title}</label> <span class="soft">${a.name}, ${dayOf(a.created, d)}. <a href="/approve/${a.id}">See the text</a>${about(d, a)}</span></p>`)}
+${d.items.map((i) => html`<p><label><input type="checkbox" name="item" value="/${i.path}"> Task: ${i.title}</label> <span class="soft">${i.description} ${open(d, i.path, "Open it")}</span></p>`)}<button name="answer" value="yes">Accept what I marked</button><button class="plain" name="answer" value="no">Refuse what I marked</button></form>`}</section>`; };
 
 /** Grants that name an agent no connection is now. The next connection that gets the name would have them. */
 export const unusedGrants = (d) => html`<section><h2>Grants no agent uses</h2><p>No connected agent has these names now. An agent you give one of these names later gets what it says. End what you no longer want.</p>
@@ -212,10 +221,10 @@ ${grants.length > 0 && html`<p>With the name, ${app.name} may:</p><ul>${grants.m
 
 /** What upkeep found. Three kinds: what 2mem can do at once, what has to be read first, and what only an AI or the person can do. */
 export const tidyUp = (d) => { const kind = (f) => d.ideas.filter(f), quick = kind((a) => !a.strict && a.kind !== "advice"), big = kind((a) => a.strict), talk = kind((a) => a.kind === "advice");
-  const list = (some) => html`<input type="hidden" name="show" value="tidy">${everything(some.length)}${some.map((a) => html`<p><label><input type="checkbox" name="id" value="${a.id}"> ${a.title}</label><br><span class="soft">${a.detail}</span></p>`)}`;
+  const list = (some) => html`<input type="hidden" name="show" value="tidy">${everything(some.length)}${some.map((a) => html`<p><label><input type="checkbox" name="id" value="${a.id}"> ${a.title}</label><br><span class="soft">${a.detail}${about(d, a)}</span></p>`)}`;
   return html`<section><h2>Tidying up</h2><p>2mem looked through your documents and suggests this. Nothing has been changed. Leave what you do not want to decide now.</p>
 ${quick.length > 0 && html`<form method="post" action="/suggestions">${list(quick)}<button name="answer" value="yes">Do what I marked</button><button class="plain" name="answer" value="no">No, and do not ask again</button></form>`}
-${big.length > 0 && html`<p>Open these to answer them:</p><ul>${big.map((a) => html`<li><a href="/approve/${a.id}">${a.title}</a></li>`)}</ul>`}
+${big.length > 0 && html`<p>Open these to answer them:</p><ul>${big.map((a) => html`<li><a href="/approve/${a.id}">${a.title}</a><span class="soft">${about(d, a)}</span></li>`)}</ul>`}
 ${talk.length > 0 && html`<p>For these, tell your AI: "Go through the suggestions in my 2mem with me."</p><form method="post" action="/suggestions">${list(talk)}<button class="plain" name="answer" value="no">Take what I marked off the list</button></form>`}
 <p class="soft">2mem looks ${d.often}. <a href="https://2mem.org/upkeep/" target="_blank" rel="noopener">What it looks for, and how to switch it off</a>.</p></section>`; };
 
@@ -235,7 +244,7 @@ const lockUp = (d) => html`<p><strong>Already on for both? Then there is nothing
 <li><a href="https://dash.cloudflare.com/profile/authentication" target="_blank" rel="noopener">Turn it on for Cloudflare</a>, under <strong>Authentication</strong>. If you sign in there with GitHub, Cloudflare sends a code to your email first.</li>
 <li>Each one gives you backup codes. Keep them somewhere safe, away from your phone. They let you in if you lose it.</li></ol>`;
 
-const itWorks = (d) => html`<section data-step="won">${d.first?.path ? html`<p>Your first document has arrived: <a href="${d.github}/${d.repo.full}/blob/${d.repo.branch}/${d.first.path}" target="_blank" rel="noopener">${d.first.title}</a>. It is a file in your own private repository.</p>
+const itWorks = (d) => html`<section data-step="won">${d.first?.path ? html`<p>Your first document has arrived: ${open(d, d.first.path, d.first.title)}. It is a file in your own private repository.</p>
 <p>Now the best part. Open <strong>another</strong> new chat and ask:</p>${say("Look in my 2mem. When did I set it up?")}
 <p>That chat never heard about it, and it still knows.</p>` : html`<p>You skipped the test, so no document has arrived yet. Your AI is connected. When you want to see it work, open a new chat in your AI and send this:</p>${say("Save this to my 2mem: today I set up my 2mem.")}
 <p>Then open <strong>another</strong> new chat and ask it to look in your 2mem. It knows, though it never heard about it.</p>`}</section>
@@ -291,7 +300,7 @@ export const documentsPart = (d, more) => html`<section><h2>Your documents</h2><
 ${d.stray > 0 && html`<p><strong>${d.stray === 1 ? "1 document uses an area" : `${d.stray} documents use an area`} that is no longer in your settings.</strong> Ask your AI: "Move my documents that are in an old area."</p>`}
 ${d.unread?.headers.length > 0 && html`<p class="bad"><strong>2mem cannot read the lines at the top of ${d.unread.headers.length === 1 ? "this document" : "these documents"}.</strong> There is a mistake in them, or they are missing. Until that is put right, 2mem treats ${d.unread.headers.length === 1 ? "it" : "them"} as confidential, so your AI does not find ${d.unread.headers.length === 1 ? "it" : "them"}. Open ${d.unread.headers.length === 1 ? "it" : "each one"} on GitHub and correct the lines between the two lines of ---:</p><ul>${d.unread.headers.map((x) => html`<li><a href="${d.github}/${d.repo.full}/blob/${d.repo.branch}/${inAddress(x.path)}" target="_blank" rel="noopener">${x.path}</a><br><span class="soft">${x.why}</span></li>`)}</ul>`}
 ${d.unread?.files.length > 0 && html`<details><summary>${d.unread.n === 1 ? "1 file" : `${d.unread.n} files`} 2mem does not use</summary><p>${d.unread.n === 1 ? "This text file is" : "These text files are"} in your documents repository, but not in the folder of a type, such as <strong>record</strong> or <strong>reference</strong>, so your AI cannot find ${d.unread.n === 1 ? "it" : "them"}. That is fine for a file that is not meant for your AI. <a href="https://2mem.org/everyday-use/#bringing-in-many-files-at-once" target="_blank" rel="noopener">How to bring files in</a>.</p><ul>${d.unread.files.map((path) => html`<li><a href="${d.github}/${d.repo.full}/blob/${d.repo.branch}/${inAddress(path)}" target="_blank" rel="noopener">${path}</a>${path.startsWith("original/") && html`<br><span class="soft">Originals belong in the folder <strong>_originals</strong>.</span>`}</li>`)}</ul>${d.unread.n > d.unread.files.length && html`<p>And ${d.unread.n - d.unread.files.length} more.</p>`}</details>`}
-${d.aside?.length > 0 && html`<p class="bad"><strong>2mem could not read ${d.aside.length === 1 ? "this document" : "these documents"},</strong> probably because of the length. Nothing is lost, but your AI cannot use it. Split it into smaller documents on GitHub:</p><ul>${d.aside.map((path) => html`<li><a href="${d.github}/${d.repo.full}/blob/${d.repo.branch}/${path}" target="_blank" rel="noopener">${path}</a></li>`)}</ul>`}
+${d.aside?.length > 0 && html`<p class="bad"><strong>2mem could not read ${d.aside.length === 1 ? "this document" : "these documents"},</strong> probably because of the length. Nothing is lost, but your AI cannot use it. Split it into smaller documents on GitHub:</p><ul>${d.aside.map((path) => html`<li>${open(d, path, path)}</li>`)}</ul>`}
 ${more}</section>`;
 
 /** How to get the version that is out. The page above it says which one that is. */
@@ -344,8 +353,8 @@ export const disconnectPage = (a, back) => page(`Disconnect ${a.name}?`, html`<s
 
 export const welcomePage =() => page("2mem", html`<section><p>This is someone's private memory for their AI. If it is yours, sign in.</p><p><a class="button" href="/sign-in?to=/">Sign in with GitHub</a></p></section>`);
 
-export const askPage = (a, app) => page(a.title, html`
-<section><p class="soft">${app ? app.name : "An AI that is no longer connected"} ${a.state === "suggested" ? "suggests" : "asks for"} this. Nothing has changed yet.</p><pre class="all">${a.detail}</pre>
+export const askPage = (a, app, d) => page(a.title, html`
+<section><p class="soft">${app ? app.name : "An AI that is no longer connected"} ${a.state === "suggested" ? "suggests" : "asks for"} this. Nothing has changed yet.</p><pre class="all">${a.detail}</pre>${a.docs?.length > 0 && html`<p class="soft">As ${a.docs.length > 1 ? "they are" : "it is"} now: ${links(d, a.docs)}</p>`}
 <form method="post" action="/approve/${a.id}" data-answer="${a.id}"><button name="answer" value="yes">Yes, do it</button><button class="plain" name="answer" value="no">No</button></form></section>`);
 
 export const unsavedPage = (u, zone) => page(u.title, html`
