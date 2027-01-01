@@ -1,7 +1,8 @@
 // Where every request arrives: an AI at /mcp, the sign-in of an AI, or the owner in a browser.
 import { AuthorizationError, CimdFetchError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import pkg from "../package.json" with { type: "json" };
-import { NO_END, accept, agentName, appOf, countCall, grants, heardFrom, inWords, isOpen, isPaused, saveAccepted, statesOfAsks, tooLate, waitingFor, whoAsked, workArea } from "./agents.js";
+import { NO_END, accept, agentName, appOf, countCall, grants, heardFrom, inWords, isOpen, isPaused, saveAccepted, statesOfAsks, tooLate, waitingFor, whoAsked, withDocs, workArea } from "./agents.js";
+import { forPage } from "./announce.js";
 import { coming, giveDates, lookForDates } from "./calendar.js";
 import { checkIsDue, checkRegularly, checkUpdate, keep, lookAtSaves, markSeen } from "./check.js";
 import { fileEvents, forgetEvents, note } from "./events.js";
@@ -43,6 +44,7 @@ async function load(env, request, known) {
     program: () => ({ version: pkg.version, newer: isNewer(meta.latest, pkg.version) ? meta.latest : "", upgrade: read(meta.upgrade), project: PROJECT, github: env.GITHUB_WEB ?? "https://github.com", login: state.app?.owner?.login, zone: meta.zone }),
     session: (app, open = false) => ({
       db: env.DB, ai: env.AI, meta, app, open, origin: url?.origin, areas: read(meta.areas) ?? [], types: read(meta.types) ?? [], processes: read(meta.processes) ?? [], isPublic: meta.public === "yes",
+      web: state.repo && `${env.GITHUB_WEB ?? "https://github.com"}/${state.repo.full}/blob/${state.repo.branch}`,
       newer: isNewer(meta.latest, pkg.version) ? meta.latest : "", gh: new GitHub({ db: env.DB, api, state }),
     }),
   };
@@ -143,6 +145,7 @@ async function route(c, env) {
     return f.get("out") ? O.signOut(c) : O.redirect("/");
   }
   if (path === "/seen" && post) { await markSeen(c.db, (await c.request.formData()).getAll("key").map(String).slice(0, 50)); return O.say("Taken off the list. Your AIs do not remind you of it any more."); }
+  if (path === "/announcement" && post) return Desk.answerAnnouncement(c);
   if (path === "/links") return post ? Desk.answeredLinks(c) : Desk.links(c);
   // It was called the ledger before 2.0.2: a bookmark, or a page that was open during the update, still leads there.
   if (path === "/ledger" && !post) return O.redirect(`/objects${c.url.search}`);
@@ -235,7 +238,7 @@ async function home(c) {
   if (step !== "home") return P.homePage({ ...d, ...await theAIs(c, apps) }, more);
   const waiting = await Desk.waiting(c), on = !!c.meta.ledger;
   return H.mainPage({
-    ...d, nav: { here: "/", count: waiting.total }, waiting, apps: apps.map(asShown), use: useToday(c.meta), checked: read(c.meta.checked), every: c.meta.every || "daily", today: localDay(new Date().toISOString(), c.meta.zone),
+    ...d, announcement: await forPage(s), github: c.web, nav: { here: "/", count: waiting.total }, waiting, apps: apps.map(asShown), use: useToday(c.meta), checked: read(c.meta.checked), every: c.meta.every || "daily", today: localDay(new Date().toISOString(), c.meta.zone),
     open: on ? (await c.db.prepare("SELECT count(*) AS n FROM documents WHERE path > 'item/' AND path < 'item0' AND status IN ('queued', 'active', 'waiting')").first()).n : null, pressing: on ? await pressing(s, 5) : undefined, soon: on ? await coming(s, {}, 5, 0, { pressing: true }) : undefined,
   }, more);
 }
@@ -260,7 +263,8 @@ async function suggestions(c) {
   if (show === "links") return O.redirect("/links");
   // What an agent suggested still waits when that connection is personal again, and the chat still lists it.
   const [suggested, items] = show === "agents" ? await Promise.all([waitingFor(c.db), c.db.prepare("SELECT path, title, description FROM documents WHERE path > 'item/' AND path < 'item0' AND status = 'suggested' ORDER BY updated, path LIMIT 50").all().then((r) => r.results)]) : [[], []];
-  return H.suggestionsPage({ show, waiting, nav: { here: "/suggestions", count: waiting.total }, suggested, items, ideas: show === "tidy" ? await openIdeas(c.db) : [], looks: every !== "off", often: { weekly: "once a week", monthly: "once a month", off: "no longer" }[every],
+  const s = c.session(undefined, true);
+  return H.suggestionsPage({ show, waiting, nav: { here: "/suggestions", count: waiting.total }, suggested: await withDocs(s, suggested), items, ideas: show === "tidy" ? await withDocs(s, await openIdeas(c.db)) : [], looks: every !== "off", often: { weekly: "once a week", monthly: "once a month", off: "no longer" }[every],
     zone: c.meta.zone, github: c.web, repo: c.state.repo }, said ? { said, headers: O.saidOnce } : {});
 }
 
@@ -479,7 +483,7 @@ async function showAsk(c, id) {
   const app = await whoAsked(c.db, ask.app);
   if (ask.kind === "open" && ask.state === "done") return P.openedPage(app, isOpen(app), c.meta.zone);
   if (!["waiting", "suggested"].includes(ask.state)) return P.answeredPage({ state: ask.state, text: ask.result });
-  return P.askPage(ask, app);
+  return P.askPage((await withDocs(c.session(undefined, true), [ask]))[0], app, { github: c.web, repo: c.state.repo });
 }
 
 async function answer(c, id) {

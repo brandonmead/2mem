@@ -125,8 +125,8 @@ test("all links of a document are one save, which the log does not call a yes, a
   assert.equal(t.hub.commits.length - n, 0);
   await use(10); await t.night(4);
   assert.equal(t.hub.commits.length - n, 1); assert.equal(relates(t, "concept/import.md").match(/thing-number/g).length, 4);
-  const log = await t.log();
-  assert.match(log, /Linked "Import" to "Thing number 0"|Linked &quot;Import&quot; to|Linked &#34;Import&#34; to/); assert.doesNotMatch(log, /You said yes by/);
+  const log = (await t.log()).replace(/\s*"\s*/g, '"'); // the names are links
+  assert.match(log, /Linked"Import"to"Thing number 0"/); assert.doesNotMatch(log, /You said yes by/);
 });
 
 test("a link that could not be made is a suggestion, and nobody hears of a yes they never gave", async () => {
@@ -158,7 +158,7 @@ test("a link made by itself leaves alone what the owner wrote: their own link, a
 test("neither the history nor an edit tells an agent that a header leads to a document it may not see", async () => {
   const t = await start(GRANT, true); await t.me.create(doc("Real", "Think about the secret merger soon.")); await t.night(6);
   assert.match(relates(t, "concept/real.md"), /secret-merger/);
-  assert.doesNotMatch(await t.it.read("Real", { show: "history" }), /title|named|link/i);
+  assert.doesNotMatch((await t.it.read("Real", { show: "history" })).replace(/^When you name a document to the person.*$/m, ""), /title|named|link/i);
   const say = async (op, value) => (await t.it.edit("Real", { op, field: "relates_to", value })).replaceAll("madeup", "secret");
   for (const p of ["secret-merger", "madeup-merger"].map((x) => `/concept/${x}.md`)) {
     assert.match(await say("remove", { path: p }), /did not have it/, p);

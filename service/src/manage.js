@@ -6,11 +6,9 @@ import { YEAR, exceptionsOf, later, showsAll } from "./repeat.js";
 import { WHAT } from "./events.js";
 import { COLUMNS } from "./ledger.js";
 import { OFTEN, PRIORITIES, TYPES } from "./note.js";
-import { MONITORING, html, page, useCard, versionPart } from "./pages.js";
+import { MONITORING, file, html, open, page, useCard, versionPart } from "./pages.js";
 import { localDay, localTime } from "./time.js";
 
-const file = (d, path) => `${d.github}/${d.repo.full}/blob/${d.repo.branch}/${path.split("/").map(encodeURIComponent).join("/")}`;
-const open = (d, path, title) => html`<a href="${file(d, path)}" target="_blank" rel="noopener">${title}</a>`;
 const alert = (text, title = "Not saved yet") => text && html`<div role="alert" tabindex="-1"><h2 class="bad">${title}</h2><p class="said">${text}</p></div>`;
 const options = (list, now) => list.map(([value, name]) => html`<option value="${value}"${value === now && html` selected`}>${name}</option>`);
 const pick = (name, list, now, label) => html`<select name="${name}"${label && html` aria-label="${label}"`}>${options(list, now)}</select>`;
@@ -142,13 +140,16 @@ ${d.show === "item" ? tasks(d) : d.show === "event" ? events(d) : d.show === "or
 const SAID = { saved: "Saved", suggested: "Suggested", asked: "Asked for your yes", accepted: "You said yes", declined: "You said no", refused: "Refused", failed: "Failed", limit: "Reached a limit", owner: "What you did here" };
 export const logOffPage = (d) => off(d, "Log", html`<p>The log writes down what happens in your 2mem: who saved, suggested or asked for what, what was refused and why, and what you changed here. It is switched on together with objects.</p>
 <p>Every save so far is in <a href="${d.github}/${d.repo.full}/commits/${d.repo.branch}" target="_blank" rel="noopener">the history of your documents on GitHub</a>.</p>`);
+/** How the log names a document: its title between quotes, or its path. Each one that is there now leads to it. */
+export const NAMED = /("[^"]+"|[^\s"(),;:]+\.md\b)/, bare = (x) => x.replace(/^["/]|"$/g, "");
+const named = (d, text) => text.split(NAMED).map((x, i) => { const doc = i % 2 && d.docs.get(bare(x)); return doc ? html`"${open(d, doc.path, doc.title)}"` : x; });
 export function logPage(d, more) {
   const days = Map.groupBy(d.rows, (e) => localDay(new Date(e.id).toISOString(), d.zone)), link = new URLSearchParams([["what", d.what], ["q", d.q]].filter(([, v]) => v)).toString();
   return page("Log", html`<p>What happened in your 2mem, newest first. 2mem writes this itself, and no AI can change it.</p>
 <form method="get" action="/log" class="fields"><label>Show ${pick("what", [["", "Everything"], ...WHAT.map((w) => [w, SAID[w]])], d.what)}</label><label>With these words <input type="search" name="q" maxlength="100" value="${d.q}"></label><button class="plain">Show</button></form>
 ${!d.on && html`<section><p><strong>The log is switched off,</strong> so only what agents do is added. Switch it on in your <a href="/settings">settings</a>, together with objects.</p></section>`}
 ${d.rows.length === 0 && html`<section><p>${d.q || d.what ? "Nothing like that in the last 90 days." : "Nothing has happened yet since the log was switched on."}</p></section>`}
-${[...days].map(([name, rows]) => html`<section><h2>${name === d.today ? "Today" : name}</h2><ul class="log">${rows.map((e) => html`<li><span class="soft">${localTime(new Date(e.id).toISOString(), d.zone).slice(11)}</span> ${e.what === "owner" ? html`<strong>You</strong> ` : html`<strong${["refused", "failed", "limit"].includes(e.what) && html` class="bad"`}>${SAID[e.what] ?? e.what}</strong> <span class="soft">by ${e.who}</span><br>`}${e.title}${e.why && html`<br><span class="soft">${e.why}</span>`}${e.n > 1 && html` <span class="soft">(${e.n} times)</span>`}</li>`)}</ul></section>`)}
+${[...days].map(([name, rows]) => html`<section><h2>${name === d.today ? "Today" : name}</h2><ul class="log">${rows.map((e) => html`<li><span class="soft">${localTime(new Date(e.id).toISOString(), d.zone).slice(11)}</span> ${e.what === "owner" ? html`<strong>You</strong> ` : html`<strong${["refused", "failed", "limit"].includes(e.what) && html` class="bad"`}>${SAID[e.what] ?? e.what}</strong> <span class="soft">by ${e.who}</span><br>`}${named(d, e.title)}${e.why && html`<br><span class="soft">${e.why}</span>`}${e.n > 1 && html` <span class="soft">(${e.n} times)</span>`}</li>`)}</ul></section>`)}
 ${turn(d, `/log?${link && `${link}&`}`, d.more)}
 <p class="soft">This page goes back 90 days. Every day is also kept as <a href="${d.github}/${d.repo.full}/tree/${d.repo.branch}/_meta/events" target="_blank" rel="noopener">a file in your documents on GitHub</a>, once the first day is over.</p>`, { ...more, nav: d.nav });
 }
@@ -192,7 +193,7 @@ ${!d.agents.length ? html`<p class="bad"><strong>None of your AIs works alone ye
 <label>Which agent ${pick("f.agent", d.agents.map((a) => [a, a]), v["f.agent"])}</label>
 <fieldset><legend>What may it do</legend><p class="choices">${radio("f.access", "read", v["f.access"] ?? "read", "Read documents")}${radio("f.access", "write", v["f.access"], "Read them, and save or suggest changes")}</p></fieldset>
 <fieldset><legend>In which areas</legend><p class="choices">${radio("which", "some", v.which, "Only these:")}</p>${ticks("in", d.areas.filter((a) => !a.confidential).map((a) => [a.name, a.name]), v.in)}<p class="choices">${radio("which", "all", v.which, "Every area that is not confidential, also ones you add later")}</p><p class="soft">An agent never sees confidential documents.</p></fieldset>
-<fieldset><legend>Which documents</legend><p class="choices">${radio("kinds", "all", v.kinds ?? "all", "Every type")}</p><p class="choices">${radio("kinds", "some", v.kinds, "Only these:")}</p>${ticks("of", [...canMake(d).map((t) => [t.name, { item: "task", card: "role" }[t.name] ?? t.name.replaceAll("-", " ")]), ["suggestion", "what waits for your answer"], ["log", "the log"]], v.of)}</fieldset>
+<fieldset><legend>Which documents</legend><p class="choices">${radio("kinds", "all", v.kinds ?? "all", "Every type")}</p><p class="choices">${radio("kinds", "some", v.kinds, "Only these:")}</p>${ticks("of", [...canMake(d).map((t) => [t.name, { item: "task", card: "role" }[t.name] ?? t.name.replaceAll("-", " ")]), ["suggestion", "what waits for your answer"], ["log", "the log"], ["announcement", "announcements to you"]], v.of)}<p class="soft">With <strong>announcements to you</strong> it can put one thing at a time in front of you, here and in your chats, without asking first. That opens no document to it.</p></fieldset>
 <label>Until, if it should end by itself <input type="date" name="f.until" min="${d.today}" value="${v["f.until"]}"></label>
 <label>Name of this grant, if you want one <input name="title" maxlength="150" value="${v.title}"></label>
 <p><button>Give this grant</button> <a class="button plain" href="${d.back}">Cancel</a></p></form>`}</section>`, { nav: d.nav });

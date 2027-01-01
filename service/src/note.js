@@ -208,13 +208,26 @@ export function bodyLinks(path, body) {
 }
 /** "Garden plan (/concept/garden-plan.md)" reads like a link but is none, so nothing connects the two. Code is left out. */
 export const bareLinks = (text) => [...new Set([...text.replace(/`[^`]*`/g, "").matchAll(/(?<!\])\(\/([^\s()]+\.md)\)/g)].map((m) => m[1]))];
-/** What to do about one of them, exact enough for a single replace edit when the title is written out in the text. */
+/**
+ * The other ways to name one without a link: /concept/garden-plan.md by itself, also as code between backticks. That can be an
+ * example or a file elsewhere, so it counts only when there is such a document. A block of code is left out.
+ */
+export function barePaths(text) {
+  // Every length has a limit, so that an odd text cannot use up the computing time of a save.
+  if (!/(?<![^\s("'*_|,;:`])\/[^\s()<>[\]"'`*|,;:]{1,500}\.md/.test(text)) return [];
+  const alone = prose(text.replace(/(?<!`)`(\/[^\s`]{1,500}\.md)`(?!`)/g, "\u0001$1\u0001")), rest = alone.replace(/\[\[[^[\]\n]{0,500}\]\]|\[[^[\]\n]{0,500}\]\([^()\n]{0,500}\)|<[^<>\n]{0,500}>|^ {0,3}\[[^[\]\n]{1,500}\]:.*$/gm, " ");
+  return [...new Set([...rest.matchAll(/(?<![^\s("'*_|,;:\u0001])\/(?!\/)([^\s()<>[\]"'`*|,;:\u0001]{1,500}\.md)(?![\w/#-]|\.\w)/g)].map((m) => m[1]))];
+}
+/** What to do about one of them, exact enough for a single replace edit when that leaves no doubt about the place. */
 export function asLink(text, { title, path }) {
   const plain = `${title} (/${path})`, link = `[${title}](/${addressOf(path)})`;
-  return text.includes(plain) ? `replace "${plain}" with "${link}"` : `write the link to /${path} as ${link}`;
+  const once = (x) => text.split(x).length === 2, find = text.includes(plain) ? once(plain) && plain : !text.includes(`(/${path})`) && [`\`/${path}\``, `/${path}`].find(once);
+  return find ? `replace "${find}" with "${link}"` : `write the link to /${path} as ${link}`;
 }
 /** A path as a link can hold it. Files made on GitHub can have a space or a bracket in their name, which would end the link there. */
 export const addressOf = (path) => path.replace(/[\s%#?<>()[\]"\\]/g, (c) => ({ "(": "%28", ")": "%29" })[c] ?? encodeURIComponent(c));
+/** The address at which the person opens a file in their browser. `web`: that of their repository. */
+export const webAddress = (web, path) => `${web}/${path.split("/").map(encodeURIComponent).join("/").replace(/[()]/g, addressOf)}`;
 
 const empty = (t) => t.replace(/[^\n]/g, "\0"), width = (t) => t.replaceAll("\t", "    ").length;
 /** Code between backticks in one paragraph: it ends at as many backticks as it began with. */

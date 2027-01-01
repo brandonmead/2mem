@@ -1,6 +1,7 @@
 // What happens behind the menu on the owner's page: the ledger, the log, possible links, the settings and new documents. The
 // owner is signed in by now, and every form came from this page. Every save goes through the same checks as one from an AI.
 import { countSuggestions, inWords } from "./agents.js";
+import { ANSWERS, answerIt, tomorrow } from "./announce.js";
 import { canComeFirst, coming, dates, yearAhead } from "./calendar.js";
 import { note, eventsFor } from "./events.js";
 import { oneLine, saysAll, typeFile, valuesOf, withSettings } from "./forms.js";
@@ -42,6 +43,17 @@ const backTo = (v, usual) => (/^\/(?:objects|log|settings)(?:\?show=[a-z]+)?$/.t
 const byOwner = (c, title, more) => note(c.session(), { what: "owner", title, ...more });
 /** A type that was just made, or the ledger's own, counts from the next page on. When this fails, the next minute does it. */
 const takeIn = (s) => catchUp(s).catch((e) => console.warn("new types are taken in later", String(e?.message ?? e)));
+
+/** A button under the announcement on the first page. */
+export async function answerAnnouncement(c) {
+  const f = await c.request.formData(), said = String(f.get("answer") ?? ""), answer = said === "tomorrow" ? "later" : said, s = c.session(undefined, true);
+  if (!ANSWERS.includes(answer)) return O.say("Nothing was changed.");
+  try {
+    const { again } = await answerIt(s, { id: String(f.get("id") ?? ""), answer, remind_at: said === "tomorrow" ? tomorrow(c.meta.zone) : undefined });
+    await byOwner(c, s.committed[0].toLowerCase() + s.committed.slice(1));
+    return O.say(again ? `It comes back ${again}.` : answer === "done" ? "Done. It is not shown again." : "It is not shown again.");
+  } catch (e) { return O.say(whyNot(e)); }
+}
 
 /* Possible links */
 
@@ -150,7 +162,10 @@ export async function log(c) {
   const d = await base(c, "/log"), q = c.url.searchParams, what = oneLine(q.get("what"), 20), words = oneLine(q.get("q"), 100), at = pageNo(c);
   const { rows, more } = await eventsFor(d.s, { query: words, what, limit: EVENTS, page: at });
   if (!c.meta.ledger && !rows.length && !what && !words && at === 1) return D.logOffPage(d);
-  return D.logPage({ ...d, on: !!c.meta.ledger, what, q: words, at, rows, more }, saidTo(c));
+  const names = JSON.stringify([...new Set(rows.flatMap((e) => e.title.split(D.NAMED).filter((_, i) => i % 2).map(D.bare)))]);
+  // A title that two documents have leads to neither.
+  const found = names === "[]" ? [] : (await c.db.prepare("SELECT title AS name, min(path) AS path, title FROM documents WHERE title IN (SELECT value FROM json_each(?1)) GROUP BY title HAVING count(*) = 1 UNION ALL SELECT path, path, title FROM documents WHERE path IN (SELECT value FROM json_each(?1))").bind(names).all()).results;
+  return D.logPage({ ...d, docs: new Map(found.map((x) => [x.name, x])), on: !!c.meta.ledger, what, q: words, at, rows, more }, saidTo(c));
 }
 
 /* A new document */

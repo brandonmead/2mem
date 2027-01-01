@@ -103,7 +103,9 @@ export function asMeant(v, schema) {
 }
 
 async function answer(method, params, modern, open, { wait, times }) {
-  const cache = modern ? { ttlMs: 3_600_000, cacheScope: "public" } : {};
+  // How long an app may keep the list of tools, so that what an update brings is not missed for long. 2mem does not announce
+  // that the list can change (listChanged): that promises a line which stays open, and it has none.
+  const cache = modern ? { ttlMs: 300_000, cacheScope: "public" } : {};
   switch (method) {
     case "initialize":
       return { protocolVersion: LEGACY.includes(params.protocolVersion) ? params.protocolVersion : LEGACY[0], capabilities: { tools: {} }, serverInfo: SERVER, instructions: INSTRUCTIONS };

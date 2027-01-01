@@ -1,7 +1,7 @@
 // Upkeep: once a week, in small steps while nothing else has to be done, 2mem looks for what could be tidied. It changes no
 // document by itself. What it finds is a suggestion for the owner, kept with those of agents, and a "no" counts for good.
 // Confidential documents, locked ones, sources, tasks and the working documents of agents are left out completely.
-import { hasBriefer } from "./agents.js";
+import { docsIn, hasBriefer, withDocs } from "./agents.js";
 import { aboutAsks } from "./closed.js";
 import * as M from "./map.js";
 import { RESEMBLES, closest, compareDescriptions, look, together } from "./meaning.js";
@@ -267,7 +267,7 @@ const saidNo = (mine, refused, idea) => idea.kind === "join" && [...mine.filter(
 
 // --- For the owner ---
 
-export const openIdeas = async (db) => (await db.prepare("SELECT id, kind, title, detail, strict, created, '2mem' AS name FROM asks WHERE app = ? AND state = 'suggested' ORDER BY strict, kind = 'advice', created, id").bind(UPKEEP).all()).results;
+export const openIdeas = async (db) => (await db.prepare("SELECT id, kind, title, detail, strict, created, shas, '2mem' AS name FROM asks WHERE app = ? AND state = 'suggested' ORDER BY strict, kind = 'advice', created, id").bind(UPKEEP).all()).results;
 /** The same for an AI: without those about a document that became confidential since, which the next run takes away. */
 export async function ideasFor(s) {
   const all = await openIdeas(s.db), about = s.open ? null : await aboutAsks(s, all.map((a) => a.id));
@@ -286,6 +286,6 @@ export async function tidyNews(s) {
   delete s.meta.tidy;
   const list = meta.changes ? await ideasFor(s) : [];
   if (!list.length) return "";
-  return [`Tell the person, after you have answered them: 2mem has ${list.length === 1 ? "a suggestion" : `${list.length} suggestions`} for tidying up. Nothing has been changed.`, ...list.slice(0, 5).map((a) => `- ${a.title}`),
+  return [`Tell the person, after you have answered them: 2mem has ${list.length === 1 ? "a suggestion" : `${list.length} suggestions`} for tidying up. Nothing has been changed.`, ...(await withDocs(s, list.slice(0, 5))).map((a) => `- ${a.title}${docsIn(s, a)}`),
     `${list.length > 5 ? "All of them are" : "They are also"} on their 2mem page (${s.origin}/suggestions), and in find_docs with type suggestion. They can say yes or no to each, or leave it.`].join("\n");
 }

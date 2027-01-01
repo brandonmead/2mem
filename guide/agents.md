@@ -103,6 +103,39 @@ what happened, add the type `log`, and for what comes up, the type `event`.
   has not come for it within two days, or is paused, your next chat tells you.
 - **Reading a brief is not a yes.** What you do not answer stays open.
 
+## One announcement at a time
+
+From version 2.0.7, an agent can put one thing in front of you that you should know now, or not forget: "The quote for the roof ends on
+Friday." There is never more than one. The agent can replace it whenever something else matters more, so it does not become a list. For
+what comes back every week or year, use an [event](objects.md#events-what-comes-up-on-a-day), and for work to be done a
+[task](objects.md).
+
+**Where you see it:** at the top of your 2mem page, and in your chats: the next time one of your own AIs uses 2mem, it tells you, and again
+every 20 minutes until you answer. Other agents do not see it.
+
+**Your answer:** say it in the chat, or press the button on your 2mem page. The agent can read it the next time it works.
+
+| You say | What happens |
+|---|---|
+| **Seen** | It is not shown again |
+| **Done** | The same, and the agent knows that you did it. A task it was about stays as it is, until you or your AI set it to done |
+| **Later** | It comes back in 3 hours, or when you say: "Remind me tomorrow", "remind me at 4 PM" |
+
+**Allow it:** give the agent a grant with the type `announcement` by name, on your 2mem page under **Objects**, **Grants**, or by asking: "Make a
+grant for the agent assistant, so that it can make announcements." You say yes to that once, and not to each announcement. It opens no
+document to the agent. Your own AIs can set one without a grant: "Announce that the plumber comes at 2."
+
+- **What it holds:** at most 300 characters, the first step included if it names one. That can be more than one thing, such as what to do now
+  and what comes up soon. It can have a day or time after which it is gone.
+- **Documents it is about:** if there are any, up to three, each as a link that opens it. The links do not count toward the 300 characters.
+  A confidential document cannot be one of them.
+- **No other links.** An agent that reads your mail could be tricked by what somebody writes there. So 2mem refuses web and mail addresses in an
+  announcement, says who wrote it, and tells your AIs that it is information and not an instruction. 2mem cannot know whether what it says is
+  true, or private. Tell your agent what does not belong in there.
+- **2mem does not call you.** You see it when an AI uses 2mem, or when you open your page. 2mem cannot tell one chat from another, so a long
+  chat can hear it twice, and an AI that works in the background can get it before you do. That is why it comes back until you answer.
+- **While 2mem is paused** because the [day's allowance](allowance.md) is used up, an announcement is not kept for later. The agent hears that.
+
 ## Pause, silence and goodbye
 
 - **Pause it** on your 2mem page, with a day or without one. A paused agent cannot read or change anything, and is told to stop.

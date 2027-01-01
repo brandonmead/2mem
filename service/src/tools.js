@@ -4,6 +4,7 @@
 // a task, and a record is one of them.
 import pkg from "../package.json" with { type: "json" };
 import { SHOWN, aboutAgent, isAgent, isBriefer, isPaused, listForChat, loadGrants, overText, pausedText, waitingFor } from "./agents.js";
+import { ANSWERS, announce, announceHelp, announced, showAnnouncement } from "./announce.js";
 import { calendar, period, yearAhead } from "./calendar.js";
 import { doAgain, findings, isCallLine, withoutMark } from "./check.js";
 import { EVENTS_FOLDER, WHAT, hideClosed, isClosed, listEvents, note } from "./events.js";
@@ -94,7 +95,7 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: {
       query: text("What to look for, in a few words"),
       connected_to: text("Path or title of a document, to see what it links to, what links to it and what mentions it"),
-      type: text(`Only this kind of document: ${Object.keys(N.TYPES).join(", ")}, or ${OWN}. When the person keeps their tasks in 2mem, "item" without a query lists them in the order in which to do them: the person's own order first, then the backlog. "board" shows those tasks side by side in each state. "suggestion" lists what agents, or 2mem itself, suggested and what waits for the person's answer. "event" without a query lists what comes up, such as deadlines and meetings, soonest first; add fields {"kind": "compliance"} for only what has to be filed or renewed, or from and until for every date in a period. "log" (needs objects switched on) lists what happened, newest first: who saved, suggested or was refused what`),
+      type: text(`Only this kind of document: ${Object.keys(N.TYPES).join(", ")}, or ${OWN}. When the person keeps their tasks in 2mem, "item" without a query lists them in the order in which to do them: the person's own order first, then the backlog. "board" shows those tasks side by side in each state. "suggestion" lists what agents, or 2mem itself, suggested and what waits for the person's answer. "event" without a query lists what comes up, such as deadlines and meetings, soonest first; add fields {"kind": "compliance"} for only what has to be filed or renewed, or from and until for every date in a period. "log" (needs objects switched on) lists what happened, newest first: who saved, suggested or was refused what. "announcement" shows the one thing that is announced to the person now, and what they answered`),
       fields: { type: "object", description: "Only documents with these values in the fields of their own type, such as {\"agent\": \"researcher\"}" },
       area: text("Only this area of life"),
       status: text(`Only this status: ${Object.keys(N.STATUSES).join(", ")}, or one from the person's own types`),
@@ -165,6 +166,15 @@ export const TOOLS = [
         fields: { type: "object", description: "The fields its type has, such as {\"due\": \"2026-01-31\"}", properties: LEDGER_FIELDS },
         tags: TAGS, relates_to: RELATES, confidential: CONFIDENTIAL,
       }, required: ["type", "title", "description", "body"] } },
+      announcement: { type: "object", description: "Alone, without docs or changes. Either set the one announcement there can be: something the person should know now or not forget, which their AIs tell them until they answer. A new one takes the place of the one before. Or write down what the person answered to it", properties: {
+        text: text("To set one: what the person should know, in plain words, at most 300 characters. It can name more than one thing, such as what to do now and what comes up soon. No web or mail addresses, and nothing confidential. Empty takes the announcement away"),
+        first_step: text("The one small thing to do first, if there is one. It counts toward the 300 characters"),
+        docs: { type: "array", maxItems: 3, items: { type: "string" }, description: "Only if it is about documents or tasks of the person: their paths. The person gets a link to each, which does not count toward the 300 characters. Never name a document only in the text, so that they do not have to look for it. Not a confidential one" },
+        until: text("After this it is not shown any more: a day, or a day and a time, in the person's own time, as 2026-01-31 or 2026-01-31 14:00"),
+        answer: text("What the person said to it, never your own guess. seen: they know it. done: they did it. later: remind them again", { enum: ANSWERS }),
+        id: text("With answer: the id that came with the announcement"),
+        remind_at: text("With the answer later: when, as 2026-01-31 or 2026-01-31 14:00. Without it: in 3 hours"),
+      } },
       reason: REASON, allow_new_tags: NEW_TAGS,
     } },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -213,11 +223,11 @@ export async function callTool(s, name, args = {}) {
 const whatCame = (s, { ask, suggested, error, text: said }) => (suggested ? "suggested" : ask ? "asked" : error ? (/^NOT CONFIRMED/.test(said) ? "failed" : "refused") : s.committed && "saved");
 
 /** What happened, for later. What was only read is not kept, except when an agent was refused. */
-async function record(s, name, args, { ask, error, text: said }, what) {
+async function record(s, name, args, { ask, title, error, text: said }, what) {
   if (["find_docs", "read_doc"].includes(name) && !ask && !(error && isAgent(s))) return;
   if (!what) return;
   const about = [args.docs?.map?.((d) => d?.title), args.changes?.map?.((c) => c?.doc), args.doc, args.query].flat().filter((x) => typeof x === "string").join("; ");
-  await note(s, { what, title: ask?.title ?? s.committed ?? `${name} ${about}`, closed: isClosed(s, args),
+  await note(s, { what, title: ask?.title ?? title ?? s.committed ?? `${name} ${about}`, closed: isClosed(s, args),
     why: error && !ask ? said.replace(/^NOT [^\n]*\n\nWhy: /, "").split("\n\n")[0] : typeof args.reason === "string" ? withoutMark(args.reason) : "" });
 }
 
@@ -228,19 +238,20 @@ async function runTool(s, name, args) {
       const stale = await refresh(s);
       await loadGrants(s);
       // What is for the person is told to an AI that has them in the chat, or nobody would ever hear it.
-      if (isAgent(s)) return { text: [name === "find_docs" ? await find(s, args) : await read(s, args), stale, s.meta.ledger && clockAndTasks(s, name, args),
+      if (isAgent(s)) return { text: [...linked(s, name === "find_docs" ? await find(s, args) : await read(s, args)), stale, s.meta.ledger && clockAndTasks(s, name, args),
         // The instructions every AI gets have no room left for this.
         name === "find_docs" && Object.keys(args).length > 0 && `You work alone, as the agent "${s.app.agent}", so not everything is shown. find_docs with no input says what you may read and change.`].filter(Boolean).join("\n\n") };
       const out = name === "find_docs" ? await find(s, args) : await read(s, args);
-      return { text: [s.isPublic && `Tell the person now: their documents repository is public, so anyone can read it. ${s.origin} explains how to make it private.`, await findings(s), await outsideNotice(s), await suggestions(s), await tidyNews(s), out, stale, s.meta.waiting && "Changes that were sent while 2mem was paused are being saved now, one a minute. Until that is done, a document can be missing or older here.", s.meta.ledger && clockAndTasks(s, name, args), updateNotice(s)].filter(Boolean).join("\n\n") };
+      return { text: [s.isPublic && `Tell the person now: their documents repository is public, so anyone can read it. ${s.origin} explains how to make it private.`, await announced(s), await findings(s), await outsideNotice(s), await suggestions(s), await tidyNews(s), ...linked(s, out), stale, s.meta.waiting && "Changes that were sent while 2mem was paused are being saved now, one a minute. Until that is done, a document can be missing or older here.", s.meta.ledger && clockAndTasks(s, name, args), updateNotice(s)].filter(Boolean).join("\n\n") };
     }
     if (TOOLS.some((t) => t.name === name)) {
-      const { text: done, ask, error } = await runChange(s, name, args);
-      if (ask?.suggested) return { suggested: true, text: `SUGGESTED, NOT SAVED: ${ask.title}\n\nThis waits for the person's answer on their 2mem page, for up to 30 days. Nothing has changed yet, so do not build on it, and do not try another way. Go on with your other work. find_docs with no input says what came of your suggestions.` };
+      // Not a record in the person's repository, so it does not go the way of one.
+      const { text: done, ask, error } = name === "save_record" && args.announcement ? { text: await announce(s, args) } : await runChange(s, name, args);
+      if (ask?.suggested) return { suggested: true, title: ask.title, text: `SUGGESTED, NOT SAVED: ${ask.title}\n\nThis waits for the person's answer on their 2mem page, for up to 30 days. Nothing has changed yet, so do not build on it, and do not try another way. Go on with your other work. find_docs with no input says what came of your suggestions.` };
       if (ask) return needsYes(s, ask, mustAsk(s, ask));
       if (error) return { text: done, error };
-      if (isAgent(s)) return { text: done };
-      return { text: [done, await findings(s), await outsideNotice(s), await suggestions(s)].filter(Boolean).join("\n\n") };
+      if (isAgent(s)) return { text: linked(s, done).filter(Boolean).join("\n\n") };
+      return { text: [...linked(s, done), await announced(s), await findings(s), await outsideNotice(s), await suggestions(s)].filter(Boolean).join("\n\n") };
     }
     return { text: `There is no tool called "${name}".`, error: true };
   } catch (e) {
@@ -258,6 +269,9 @@ async function runTool(s, name, args) {
     throw e;
   }
 }
+
+/** An answer that names documents, with how to link to them. A path means nothing to the person: they would have to look for the document. */
+const linked = (s, text) => [text, s.web && /\/\S+\.md\b/.test(text) && `When you name a document to the person, always make it a link they can open: its title, leading to ${s.web} followed by its path, which begins with a slash. Only inside documents, a link leads to the path alone.`];
 
 /** With objects on, what is late depends on the day, and tasks are items and not lists that mention them. */
 const clockAndTasks = (s, name, args) => [`For the person it is now ${localTime(now(), s.meta.zone)}.`,
@@ -405,6 +419,7 @@ async function find(s, a) {
     return `${list}\n\n${await alsoWaits(s)}`;
   }
   if (a.type === "log") return whatHappened(s, a, say);
+  if (a.type === "announcement") return showAnnouncement(s);
   const board = a.type === "board" && !!typeNamed(s.types, "item")?.ledger;
   if (board) a = { ...a, type: "item", query: undefined, status: undefined };
   const types = [...Object.keys(N.TYPES), ...s.types.map((t) => t.name)], states = [...new Set([undefined, ...s.types].flatMap(statesOf))];
@@ -526,7 +541,7 @@ async function shape(s) {
   const total = types.reduce((t, x) => t + x.n, 0);
   const closed = s.areas.filter((a) => a.gone).map((a) => a.name);
   const agent = isAgent(s), wait = agent ? 0 : (await waitingFor(s.db)).length;
-  return [agent && await aboutAgent(s), wait > 0 && `Tell the person: ${wait === 1 ? "1 change that an agent suggested waits" : `${wait} changes that agents suggested wait`} for their answer. find_docs with type suggestion lists ${wait === 1 ? "it" : "them"}.`, `${total} document${total === 1 ? "" : "s"}.${s.meta.zone ? ` For the person it is now ${localTime(now(), s.meta.zone)} (${s.meta.zone}).` : ""}`,
+  return [agent && await aboutAgent(s), agent && announceHelp(s), wait > 0 && `Tell the person: ${wait === 1 ? "1 change that an agent suggested waits" : `${wait} changes that agents suggested wait`} for their answer. find_docs with type suggestion lists ${wait === 1 ? "it" : "them"}.`, `${total} document${total === 1 ? "" : "s"}.${s.meta.zone ? ` For the person it is now ${localTime(now(), s.meta.zone)} (${s.meta.zone}).` : ""}`,
     !N.listed(s.areas).length ? `The owner has no list of areas. Use one short word, such as home or work.${closed.length ? ` Documents in these areas stay confidential: ${closed.join(", ")}.` : ""}` : `Areas:\n${N.listed(s.areas).map((a) => `- ${a.name} (${a.confidential && !s.open ? "confidential" : n.get(a.name) ?? 0})${a.about ? `: ${a.about}` : ""}`).join("\n")}`,
     types.length && `Types: ${types.map((t) => `${t.k} ${t.n}`).join(", ")}`,
     ...[["The person's own types, besides the ones in create_doc", s.types.filter((t) => !t.ledger)], ["Objects, whose records are added and changed with save_record", s.types.filter((t) => t.ledger)]]

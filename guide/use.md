@@ -51,7 +51,9 @@ There are three ways to make a link:
 - **In the text.** Write the title of the other document in double brackets: `[[Garden plan]]`. When it is saved through 2mem, it becomes
   a link you can press. For other words, write `[[Garden plan|the plan]]`, and for a chapter `[[Garden plan#Beds]]`. Or tell your AI:
   "Link the garden plan where the text mentions it." When 2mem finds no single document with that title, the text stays as you wrote it, and
-  the answer says so. In a piece of code it always stays.
+  the answer says so. In a piece of code it always stays. When an AI writes only the path of a document, such as `/concept/garden-plan.md`,
+  the save goes through, and 2mem tells the AI how to make it a link. For older documents, ask your AI: "Which documents have problems in my
+  2mem?" The ones that are named without a link are in that list.
 - **By itself.** A minute or more after a save, 2mem looks whether the new text has the exact title of another document. It links the two
   when only one document has that title, and the title is clear enough: "Garden plan" is, "Plan", "The plan" and "To do" are not. The
   sentence itself does not change: the link is in the lines at the top of the document. If you take it away, it stays away. A document that
