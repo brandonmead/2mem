@@ -1,6 +1,6 @@
 // The owner's first page after the setup, and what used to be on it: the suggestions and the connected AIs. The first page is
 // for what needs the owner now. What can wait has a page of its own, with a number in the menu.
-import { suggestionTabs, task } from "./manage.js";
+import { event, suggestionTabs, task } from "./manage.js";
 import { MAY, aiSteps, alerts, connectMore, connectedAIs, documentsPart, html, page, suggestedBy, tidyUp, unusedGrants, updatePart, useCard } from "./pages.js";
 import { localDay, localTime } from "./time.js";
 
@@ -22,18 +22,23 @@ const now = (d) => html`<section><h2>Your tasks now <span class="soft">${d.press
 ${d.pressing.total === 0 && html`<p class="soft">Nothing is late, due in the next 7 days, or being worked on.</p>`}
 <p><a href="/objects">${d.pressing.total > d.pressing.rows.length ? `And ${d.pressing.total - d.pressing.rows.length} more: all your tasks` : "All your tasks"}</a></p></section>`;
 
+/** Events that are late, or so close that their notice has begun. */
+const comingUp = (d) => d.soon?.total > 0 && html`<section><h2>Coming up <span class="soft">${d.soon.total}</span></h2>${d.soon.rows.map((x) => event({ ...d, show: "home" }, x))}
+<p><a href="/objects?show=event">${d.soon.total > d.soon.rows.length ? `And ${d.soon.total - d.soon.rows.length} more: all your events` : "All your events"}</a></p></section>`;
+
 /** Most suggestions can wait for weeks. One that is about to end cannot. */
 const ending = (d, at = Date.now() / 1000) => d.waiting.changes > 0 &&d.waiting.ends < at + SOON && html`<section><p><strong>A suggestion from one of your agents ends on ${localDay(new Date(d.waiting.ends * 1000).toISOString(), d.zone)}.</strong> After that it is gone. <a href="/suggestions?show=agents">Look at it</a>.</p></section>`;
 
 export function mainPage(d, more) {
   const urgent = alerts(d), ends = ending(d), trouble = d.unread?.headers.length > 0 || d.aside?.length > 0, documents = documentsPart(d, html`<p><a class="button plain" href="/new">Write a document yourself</a></p>`);
-  const calm = !urgent.trim() && !ends && !trouble && !(d.stray > 0) && !d.newer && !d.use?.saving && d.apps.length > 0 && !d.pressing?.total;
+  const calm = !urgent.trim() && !ends && !trouble && !(d.stray > 0) && !d.newer && !d.use?.saving && d.apps.length > 0 && !d.pressing?.total && !d.soon?.total;
   return page("Your 2mem", html`${urgent}${ends}
 ${calm && html`<section><p><strong>Nothing needs you right now.</strong></p></section>`}
 ${d.apps.length === 0 && html`<section><h2>No AI is connected</h2><p>Nothing can reach your documents now. To connect an AI again:</p>${aiSteps(d.origin)}</section>`}
 ${trouble && documents}
 ${d.newer && html`<section><h2>Version ${d.newer} is out</h2>${updatePart(d)}</section>`}
 ${d.use?.saving && html`<section>${useCard(d.use)}</section>`}
+${comingUp(d)}
 ${d.pressing && now(d)}
 ${glance(d)}
 ${!trouble && documents}

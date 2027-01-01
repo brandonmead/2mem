@@ -79,8 +79,8 @@ Anything you write down here is for yourself and for your AI.
 
 Title, description, area, tags and everything else that each document has are there already, so you do not list them.
 
-A few names are taken: `item`, `card`, `connection`, `approval`, `grant`, `event`, `process`, `suggestion` and `board` belong to
-[2mem's own objects](objects.md). You can have at most 30 types of your own.
+A few names are taken: `item`, `event`, `assignment`, `card`, `connection`, `approval`, `grant`, `log`, `process`, `suggestion` and `board`
+belong to [2mem's own objects](objects.md). You can have at most 30 types of your own.
 
 ## Conditions
 

@@ -12,7 +12,7 @@ export const isProcessFile = (path) => /^_meta\/processes\/[^/]+\.md$/.test(path
 export const MAX_TYPES = 30;
 const MAX_FILE = 20_000;
 /** The types of 2mem's own objects, see ledger.js. Their names are never free, or switching it on could clash with an own type. */
-export const LEDGER_NAMES = ["item", "assignment", "card", "connection", "approval", "grant", "event", "process", "suggestion", "board"];
+export const LEDGER_NAMES = ["item", "assignment", "card", "connection", "approval", "grant", "event", "log", "process", "suggestion", "board"];
 
 const NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, FIELD = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
 /** What a field can hold, and how to say that it does not. */
@@ -190,8 +190,8 @@ export function nextStates({ types, processes, name, was, fields }) {
 }
 
 /** The types an AI may ask for by name, although they are only there while objects are on. Returns what to say then, or "". */
-export const ledgerOff = (s, name) => (["item", "assignment", "board", "approval", "grant", "card", "connection"].includes(name) && !typeNamed(s.types, name === "board" ? "item" : name)
-  ? `Tasks, approvals and the like ("${name}") are objects, and objects are switched off. The person can switch them on in their settings: ${s.origin}/settings. Until then, keep it in an ordinary document.` : "");
+export const ledgerOff = (s, name) => (["item", "assignment", "event", "board", "approval", "grant", "card", "connection"].includes(name) && !typeNamed(s.types, name === "board" ? "item" : name)
+  ? `Tasks, events, approvals and the like ("${name}") are objects, and objects are switched off. The person can switch them on in their settings: ${s.origin}/settings. Until then, keep it in an ordinary document.` : "");
 
 /** The states a new or finished-writing document can start in now, for the message that asks for one. */
 export function startStates({ types, processes, name, fields }) {

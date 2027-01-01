@@ -4,6 +4,7 @@
 // a task, and a record is one of them.
 import pkg from "../package.json" with { type: "json" };
 import { SHOWN, aboutAgent, isAgent, isBriefer, isPaused, listForChat, loadGrants, overText, pausedText, waitingFor } from "./agents.js";
+import { calendar, period, yearAhead } from "./calendar.js";
 import { doAgain, findings, isCallLine, withoutMark } from "./check.js";
 import { EVENTS_FOLDER, WHAT, hideClosed, isClosed, listEvents, note } from "./events.js";
 import { countLinks, openLinks, suggestions } from "./hints.js";
@@ -57,7 +58,15 @@ const LEDGER_FIELDS = {
   access: text("grant: read or write"), areas: { type: "array", items: { type: "string" }, description: "grant: which areas" },
   types: { type: "array", items: { type: "string" }, description: "grant: which types of document" }, until: text("grant: its last day, as YYYY-MM-DD"),
   name: text("card: the role, in lowercase words joined by hyphens"), host: text("card, connection: the app it runs in"),
-  kind: text("connection: mcp, api, command-line or other"), scope: text("connection: what it may do"), limits: text("connection: what it cannot do"),
+  date: text("event: the day it is on or due, as YYYY-MM-DD. A time of day goes in the text. For one that repeats: its next day. 2mem moves it on when the event is done"),
+  repeats: text('event: how it comes back, in words such as "every year on May 1", "every 3 months on day 15", "every 10 days", "every 2 weeks on Monday and Thursday", "every month on the second Tuesday" or "30 days after it was done". 2mem works out the dates, so never make an event for each of them'),
+  after: text('event, instead of repeats: the path of the event or task it comes after, for "so many days after that is done". 2mem sets the date then'), days_after: { type: "number", description: "event: with after, how many days after that one is done" },
+  show: text("event that repeats: next to show one date at a time, year to show every date for a year ahead. Without it: year for a meeting, next for others"),
+  exceptions: { type: "array", items: { type: "string" }, description: 'event that repeats: single later dates that are different, each as "2026-06-09 to 2026-06-16" or "2026-07-14 skipped". Setting it replaces the whole list. To move the next date itself, change date' },
+  notice_days: { type: "number", description: "event: how many days before its date it has to show. Without it: 30 for compliance, 7 for others" },
+  organization: text("event: the organization or person it is for"), authority: text("event: who it goes to, such as a state office"),
+  last_done: text("event: the day it was last done, as YYYY-MM-DD. 2mem fills it in; give it only when that was not today"),
+  kind: text("event: compliance (has to be filed, paid or renewed for somebody else), meeting or other. connection: mcp, api, command-line or other"), scope: text("connection: what it may do"), limits: text("connection: what it cannot do"),
   tools: { type: "array", items: { type: "string" }, description: "connection: the tools last seen" }, secret_kept_in: text("connection: the name of the place. Never the secret itself"),
   expires: text("connection: the day it ends, as YYYY-MM-DD"), last_heard: text("connection: the day it last worked, as YYYY-MM-DD"),
   expected_days: { type: "number", description: "connection: how many days without a word are normal" },
@@ -85,13 +94,15 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: {
       query: text("What to look for, in a few words"),
       connected_to: text("Path or title of a document, to see what it links to, what links to it and what mentions it"),
-      type: text(`Only this kind of document: ${Object.keys(N.TYPES).join(", ")}, or ${OWN}. When the person keeps their tasks in 2mem, "item" without a query lists them in the order in which to do them: the person's own order first, then the backlog. "board" shows those tasks side by side in each state. "suggestion" lists what agents, or 2mem itself, suggested and what waits for the person's answer. "event" (needs objects switched on) lists what happened, newest first: who saved, suggested or was refused what`),
+      type: text(`Only this kind of document: ${Object.keys(N.TYPES).join(", ")}, or ${OWN}. When the person keeps their tasks in 2mem, "item" without a query lists them in the order in which to do them: the person's own order first, then the backlog. "board" shows those tasks side by side in each state. "suggestion" lists what agents, or 2mem itself, suggested and what waits for the person's answer. "event" without a query lists what comes up, such as deadlines and meetings, soonest first; add fields {"kind": "compliance"} for only what has to be filed or renewed, or from and until for every date in a period. "log" (needs objects switched on) lists what happened, newest first: who saved, suggested or was refused what`),
       fields: { type: "object", description: "Only documents with these values in the fields of their own type, such as {\"agent\": \"researcher\"}" },
       area: text("Only this area of life"),
       status: text(`Only this status: ${Object.keys(N.STATUSES).join(", ")}, or one from the person's own types`),
       tags: { type: "array", items: { type: "string" }, description: "Only documents with all of these tags" },
       changed_since: text("Only documents changed on or after this date, as YYYY-MM-DD"),
       unmoved_since: text("To find what is stuck. With type: only documents that are in the same status since before this date, as YYYY-MM-DD, whatever else was changed in them. The longest first, but tasks in their own order"),
+      from: text("With type event: the first day of a period, as YYYY-MM-DD, to see every date in it, also each one of what repeats. Use this before you plan or schedule something for the person. Without it: today"),
+      until: text("With type event: the last day of that period, at most a year from today. Without it: a year from today"),
       problems: { type: "boolean", description: "Only documents that need fixing, and possible links" },
       locked: { type: "boolean", description: "Only locked documents" },
       search_priority: text("Only documents with this search priority. excluded: also look in those that searches leave out", { enum: Object.keys(N.PRIORITIES) }),
@@ -139,18 +150,18 @@ export const TOOLS = [
   },
   {
     name: "save_record", title: "Save record",
-    description: `Add records to 2mem's objects, or change them: a task (type item), an assignment or another one, up to 10 in one save. Give "docs" for new ones, or "changes" for ones that are there already, such as a task that is done. Works when the person has switched objects on. Only these types: ${OBJECTS.join(", ")}. Never for a document, also not one of the type record: those have create_doc and update_doc. Before you add one, look whether it is there already, such as with find_docs and type "item". Not in an incognito or temporary chat, unless the person asks for it there.`,
+    description: `Add records to 2mem's objects, or change them: a task (type item), a date to keep such as a deadline or a meeting (type event), an assignment or another one, up to 10 in one save. Give "docs" for new ones, or "changes" for ones that are there already, such as a task that is done. Works when the person has switched objects on. Only these types: ${OBJECTS.join(", ")}. Never for a document, also not one of the type record: those have create_doc and update_doc. Before you add one, look whether it is there already, such as with find_docs and type "item". Not in an incognito or temporary chat, unless the person asks for it there.`,
     inputSchema: { type: "object", properties: {
       changes: { type: "array", minItems: 1, maxItems: 10, description: "Changes to records that are there already. Leave docs out then", items: { type: "object", properties: {
         doc: text("Path or title of the record"), edits: EDITS,
       }, required: ["doc", "edits"] } },
       docs: { type: "array", description: "New records. Leave changes out then", minItems: 1, maxItems: 10, items: { type: "object", properties: {
-        type: text("item: a task, which is something the person has to do or get done, also when somebody else does it for them. assignment: one piece of work handed to one AI or session. approval: a yes to one version of a document. connection: a service an AI uses. card: the instructions of a role. grant: what an agent may see and change", { enum: OBJECTS }),
+        type: text("item: a task, which is something the person has to do or get done, also when somebody else does it for them. event: what comes up on a day, once or again and again, such as a yearly report or a meeting; one record for all its dates. assignment: one piece of work handed to one AI or session. approval: a yes to one version of a document. connection: a service an AI uses. card: the instructions of a role. grant: what an agent may see and change", { enum: OBJECTS }),
         title: text("A name nothing else has. For a task: what has to be done"),
         description: text("One or two sentences that say what it is"),
         area: AREA,
         body: text("What there is to know about it, as markdown, without the header. Keep it short. For an assignment: exactly what to do, so that it can be done without asking. [[title]] makes a link to that document"),
-        status: text("Leave it out for the first step of its type. item: queued, or active or waiting when it is that already"),
+        status: text("Leave it out for the first step of its type. item: queued, or active or waiting when it is that already. event: planned. Later, done, or skipped for one that repeats: it gets its next date by itself then. cancelled ends it for good"),
         fields: { type: "object", description: "The fields its type has, such as {\"due\": \"2026-01-31\"}", properties: LEDGER_FIELDS },
         tags: TAGS, relates_to: RELATES, confidential: CONFIDENTIAL,
       }, required: ["type", "title", "description", "body"] } },
@@ -354,10 +365,21 @@ function ownFilters(s, a, say) {
   });
 }
 
+/** The first and the last day of a period of events. */
+function periodOf(s, a, say) {
+  if (a.type !== "event") say('"from" and "until" need type event.');
+  if (a.query || a.connected_to || a.problems || a.unmoved_since || a.changed_since || (a.status && a.status !== "planned")) say('"from" and "until" list what is planned in a period. They go only with type event, fields, area, tags, limit and page.');
+  for (const k of ["from", "until"]) if (a[k] && !N.isDay(a[k])) say(`"${k}" must be a day that exists, written like 2026-01-31.`);
+  const today = localDay(now(), s.meta.zone), end = yearAhead(s), from = a.from && a.from > today ? a.from : today, until = a.until || end;
+  if (from > end || until > end) say(`2mem works out every date until ${end}, a year from today. Without "from" and "until" you see the next date of each event, also when that is later.`);
+  if (from > until) say(`"until" is before ${a.from && a.from > today ? '"from"' : "today"}.`);
+  return { from, until };
+}
+
 /** The record of what happened. An agent needs a grant that names it, because it says what everyone did. */
 function whatHappened(s, a, say) {
-  if (isAgent(s) && !s.grants.some((g) => g.types.includes("event"))) say("What happened is shown to an agent only when the person grants it the type event by name.");
-  if (a.status && !WHAT.includes(String(a.status))) say(`For type event, "status" must be one of: ${WHAT.join(", ")}.`);
+  if (isAgent(s) && !s.grants.some((g) => g.types.includes("log"))) say(NO_LOG);
+  if (a.status && !WHAT.includes(String(a.status))) say(`For type log, "status" must be one of: ${WHAT.join(", ")}.`);
   if (a.changed_since && !N.isDay(a.changed_since)) say('"changed_since" must be a day that exists, written like 2026-01-31.');
   return listEvents(s, { query: a.query, status: a.status && String(a.status), since: a.changed_since, limit: Math.min(50, Math.max(1, Math.floor(Number(a.limit)) || 25)), page: Math.max(1, Math.floor(Number(a.page)) || 1) });
 }
@@ -382,17 +404,20 @@ async function find(s, a) {
     if (isAgent(s) && ideas.length <= SHOWN) await passedOn(s);
     return `${list}\n\n${await alsoWaits(s)}`;
   }
-  if (a.type === "event") return whatHappened(s, a, say);
+  if (a.type === "log") return whatHappened(s, a, say);
   const board = a.type === "board" && !!typeNamed(s.types, "item")?.ledger;
   if (board) a = { ...a, type: "item", query: undefined, status: undefined };
   const types = [...Object.keys(N.TYPES), ...s.types.map((t) => t.name)], states = [...new Set([undefined, ...s.types].flatMap(statesOf))];
   const off = ledgerOff(s, a.type);
-  if (off) say(off);
+  if (off) say(a.type === "event" ? `${off} For what happened in 2mem, use type log.` : off);
   if (a.type && !types.includes(String(a.type))) say(`"type" must be one of: ${types.join(", ")}.`);
+  // The log went by this name until 2.0.6, and an app can keep the old words for weeks.
+  if (a.type === "event" && WHAT.includes(String(a.status))) say(`What happened is under type "log" now, with status ${a.status}. Type "event" is for dates that come up.`);
   if (a.status && !states.includes(String(a.status))) say(`"status" must be one of: ${states.join(", ")}.`);
   if (a.search_priority && !Object.hasOwn(N.PRIORITIES, String(a.search_priority))) say(`"search_priority" must be one of: ${Object.keys(N.PRIORITIES).join(", ")}.`);
   if (a.changed_since && !N.isDay(a.changed_since)) say('"changed_since" must be a day that exists, written like 2026-01-31.');
   if (a.unmoved_since && !N.isDay(a.unmoved_since)) say('"unmoved_since" must be a day that exists, written like 2026-01-31.');
+  const span = a.from || a.until ? periodOf(s, a, say) : null;
   if (a.unmoved_since && !a.type) say('"unmoved_since" needs a "type" as well, such as item for tasks.');
   const f = { query: (a.query ?? "").trim(), type: a.type && String(a.type), area: a.area && N.areaKey(a.area), status: a.status && String(a.status), search_priority: a.search_priority && String(a.search_priority),
     fields: ownFilters(s, a, say), tags: (Array.isArray(a.tags) ? a.tags : a.tags ? [a.tags] : []).map((t) => N.fold(t).replace(/\s+/g, "-")), changed_since: a.changed_since, unmoved_since: a.unmoved_since, problems: a.problems === true, locked: a.locked === true };
@@ -414,6 +439,15 @@ async function find(s, a) {
       if (!open.total) return page > 1 ? `There is no page ${page}. Every open item was on the earlier pages.${more}` : `Nothing is ${f.status || "open"}. For what is finished, ask with status done or dropped.${more}`;
       const last = skip + open.rows.length;
       return `${open.total} open item${open.total > 1 ? "s" : ""}, in the order in which to do them${open.total > open.rows.length ? `, ${skip + 1} to ${last}` : ""}:\n${DATA}\n\n${open.rows.join("\n")}${last < open.total ? `\n\nThere are more. Call this again with page ${page + 1}${a.limit ? ` and limit ${size}` : ""}.` : ""}${open.raise}${more}`;
+    }
+    if (f.type === "event" && !f.problems && !f.unmoved_since && typeNamed(s.types, "event")?.ledger) {
+      if (span) {
+        const list = await period(s, f, span.from, span.until, size, skip, (d) => line(s, d)), last = skip + list.rows.length, when = `from ${span.from} to ${span.until}`;
+        return `${list.rows.length ? `${list.total} date${list.total > 1 ? "s" : ""} ${when}${list.total > list.rows.length ? `, ${skip + 1} to ${last}` : ""}. Today is ${localDay(now(), s.meta.zone)}.\n${DATA}\n\n${list.rows.join("\n")}` : list.total ? `There is no page ${page}.` : `Nothing is planned in 2mem ${when}.`}${last < list.total && list.rows.length ? `\n\nThere are more. Call this again with page ${page + 1}${a.limit ? ` and limit ${size}` : ""}.` : ""}\n\n${list.notes.join("\n")}${more}`;
+      }
+      const list = await calendar(s, f, size, skip, (d) => line(s, d)), last = skip + list.rows.length;
+      if (!list.total) return `${page > 1 ? `There is no page ${page}.` : `No event ${f.status ? `is ${f.status}` : "is planned"}${f.fields.length || f.area || f.tags.length ? " that matches" : ""}.`} For what happened in 2mem, use type log.${more}`;
+      return `${list.total} event${list.total > 1 ? "s" : ""}${f.status && f.status !== "planned" ? ", newest first" : " ahead, soonest first"}${list.total > list.rows.length ? `, ${skip + 1} to ${last}` : ""}. Today is ${localDay(now(), s.meta.zone)}.\n${DATA}\n\n${list.rows.join("\n")}${last < list.total ? `\n\nThere are more. Call this again with page ${page + 1}${a.limit ? ` and limit ${size}` : ""}.` : ""}${more}`;
     }
     const { notes, total } = await M.list(s, f, size, skip);
     if (f.problems && page === 1) more += await alsoWorthALook(s);
@@ -514,16 +548,16 @@ function aboutVersion(s) {
 If they get stuck: https://2mem.org/update/`;
 }
 
-const NO_EVENTS = "What happened is shown to an agent only when the person grants it the type event by name.";
+const NO_LOG = "What happened is shown to an agent only when the person grants it the type log by name.";
 
 /** Asked for a part beyond the last one, the last one is shown, and nobody should take it for another. */
 const noPart = (part, pages) => (Number(part) > pages ? `There is no part ${Math.floor(Number(part))}. ${pages > 1 ? `This is the last one, part ${pages}.` : "This is all of it."}\n\n` : "");
 
 /** One of the owner's rules, or the list of them. What happened, one file a day, is listed as one line. */
 async function readRule(s, path, part = 1) {
-  // The same rule as in find_docs with type event.
-  const events = !isAgent(s) || s.grants?.some((g) => g.types.includes("event"));
-  if (!events && `${path}/`.startsWith(EVENTS_FOLDER)) return NO_EVENTS;
+  // The same rule as in find_docs with type log.
+  const events = !isAgent(s) || s.grants?.some((g) => g.types.includes("log"));
+  if (!events && `${path}/`.startsWith(EVENTS_FOLDER)) return NO_LOG;
   const head = await s.gh.head(), files = (await s.gh.tree(head)).filter((t) => isRule(t.path));
   const hit = files.find((t) => N.fold(t.path) === path);
   const closing = `Only the person can change this: the settings at ${s.origin}/settings, and everything in /_meta/ on GitHub.`;

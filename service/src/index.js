@@ -2,6 +2,7 @@
 import { AuthorizationError, CimdFetchError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import pkg from "../package.json" with { type: "json" };
 import { NO_END, accept, agentName, appOf, countCall, grants, heardFrom, inWords, isOpen, isPaused, saveAccepted, statesOfAsks, tooLate, waitingFor, whoAsked, workArea } from "./agents.js";
+import { coming, giveDates, lookForDates } from "./calendar.js";
 import { checkIsDue, checkRegularly, checkUpdate, keep, lookAtSaves, markSeen } from "./check.js";
 import { fileEvents, forgetEvents, note } from "./events.js";
 import { GitHub } from "./github.js";
@@ -235,7 +236,7 @@ async function home(c) {
   const waiting = await Desk.waiting(c), on = !!c.meta.ledger;
   return H.mainPage({
     ...d, nav: { here: "/", count: waiting.total }, waiting, apps: apps.map(asShown), use: useToday(c.meta), checked: read(c.meta.checked), every: c.meta.every || "daily", today: localDay(new Date().toISOString(), c.meta.zone),
-    open: on ? (await c.db.prepare("SELECT count(*) AS n FROM documents WHERE path > 'item/' AND path < 'item0' AND status IN ('queued', 'active', 'waiting')").first()).n : null, pressing: on ? await pressing(s, 5) : undefined,
+    open: on ? (await c.db.prepare("SELECT count(*) AS n FROM documents WHERE path > 'item/' AND path < 'item0' AND status IN ('queued', 'active', 'waiting')").first()).n : null, pressing: on ? await pressing(s, 5) : undefined, soon: on ? await coming(s, {}, 5, 0, { pressing: true }) : undefined,
   }, more);
 }
 
@@ -624,6 +625,8 @@ async function background(c, env, at, hourly) {
     if (updateToCheck(c.meta)) return checkUpdate(s);
     if (hourly && checkIsDue(c.meta)) return checkRegularly(s);
     if (c.meta.unsure) return lookAtSaves(s);
+    // Before the work on searches and links: somebody was told that this takes a minute or two.
+    if (c.meta.following && reached) return giveDates(c.session({ id: UPKEEP, name: "2mem" }));
     if (c.meta.roughen) return roughen(s);
     if (c.meta.suggest && !(Number(s.meta.learning) > 0)) return suggest(s);
     if (c.meta.linking && reached) return linkThemselves(c.session({ id: UPKEEP, name: "2mem" }));
@@ -635,7 +638,7 @@ async function background(c, env, at, hourly) {
     // What this run saves for others goes by the settings as they are now, such as an area that is confidential since today.
     for (const k of ["areas", "types", "processes"]) c.meta[k] = JSON.stringify(s[k]);
   }, one];
-  if (hourly) jobs.push(() => sweep(c.db), () => lookAgain(c.db).run(), () => c.db.batch([forgetUse(c.db), forgetEvents(c.db), forgetAsked(c.db, c.meta)]), () => lookAtSaves(s), () => reached && c.meta.ledger && !s.isPublic && fileEvents(s));
+  if (hourly) jobs.push(() => sweep(c.db), () => lookAgain(c.db).run(), () => lookForDates(s), () => c.db.batch([forgetUse(c.db), forgetEvents(c.db), forgetAsked(c.db, c.meta)]), () => lookAtSaves(s), () => reached && c.meta.ledger && !s.isPublic && fileEvents(s));
   // It ended in the middle many times in a row, so something is too heavy for it. It goes on trying, but the owner should know.
   if (rest?.n >= STUCK) jobs.unshift(() => keep(c.db, [{ key: `stuck ${at.toISOString().slice(0, 10)}`, text: "2mem's work in the background was cut off several times in a row, most likely because it used more computing time than Cloudflare's free plan allows. Documents and saves are not affected, but searches may miss what is new. If this does not pass within a day, report it: the help page says how." }]));
   if (hourly && at.getUTCHours() % 6 === 0) jobs.unshift(() => O.checkRepository(c.db, s.gh), () => lookForNewVersion(c));
@@ -656,7 +659,7 @@ const updateToCheck = (meta) => !!meta.upgrade && JSON.parse(meta.upgrade).state
 /** Still reading notes from GitHub, saving what had to wait, learning their meaning, looking for possible links, or checking something. */
 function behind(meta, saving) {
   const { done = 0, total = 0 } = JSON.parse(meta.progress ?? "{}");
-  return done < total || !!meta.waiting || !!meta.accepted || !!meta.unsure || !!cutOff(meta) || (!saving && (Number(meta.learning) > 0 || !!meta.roughen || !!meta.suggest || !!meta.linking || updateToCheck(meta) || upkeepIsDue(meta)));
+  return done < total || !!meta.waiting || !!meta.accepted || !!meta.unsure || !!cutOff(meta) || (!saving && (Number(meta.learning) > 0 || !!meta.roughen || !!meta.suggest || !!meta.linking || !!meta.following || updateToCheck(meta) || upkeepIsDue(meta)));
 }
 
 /** Something the owner did on their own page, for the record. */

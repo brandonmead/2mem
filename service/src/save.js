@@ -1,6 +1,6 @@
 // How a save works: read the newest text, apply the change, check it, save it to GitHub in one step,
 // then bring the map up to date. Nothing is saved unless every part of it passes.
-import { LIMITS, OPEN_FOR, accept, cutInChat, grantInWords, isAgent, judge, loadGrants, maySee, overLimits, refuseAll, tooLate, tooManySuggestions, whoAsked } from "./agents.js";
+import { LIMITS, OPEN_FOR, accept, cutInChat, grantInWords, isAgent, isLogGrant, judge, loadGrants, maySee, overLimits, refuseAll, tooLate, tooManySuggestions, whoAsked } from "./agents.js";
 import { againIn, callLine, didArrive, keep, markSeen, nameOf, noteSave, questionKey, saveArrived, saveFailed, saveSettled, withoutMark } from "./check.js";
 import { SUGGESTION, aboutAsks, answeredIn, closedOf, goneList, leadsTo } from "./closed.js";
 import { note as writeDown } from "./events.js";
@@ -10,6 +10,7 @@ import { OBJECTS, isApproved, ledgerTypes, placesFor } from "./ledger.js";
 import { usedUp } from "./limit.js";
 import * as M from "./map.js";
 import * as N from "./note.js";
+import { aboutDates, workOut } from "./repeat.js";
 import { joinDocs, splitDoc } from "./reshape.js";
 import { misunderstood, understood } from "./settings.js";
 import { FORMERLY } from "./starter.js";
@@ -452,7 +453,7 @@ async function whatToApprove(s, head, { doc, version }) {
 async function askForStep(s, head, note, old) {
   const f = note.fields, kind = typeNamed(s.types, N.typeOfPath(note.path));
   const own = (kind?.fields ?? []).filter((x) => f[x.name] !== undefined && f[x.name] !== null).map((x) => `${x.name}: ${[f[x.name]].flat().join(", ")}`);
-  const ask = { title: `Move "${f.title}" from "${old.fields.status}" to "${f.status}"`, detail: [`/${note.path}`, f.description, ...own, kind?.ledger && kind.name === "grant" && grantInWords(f)].filter(Boolean).join("\n") };
+  const ask = { title: `Move "${f.title}" from "${old.fields.status}" to "${f.status}"`, detail: [`/${note.path}`, f.description, ...own, kind?.ledger && kind.name === "grant" && grantInWords(f, isLogGrant(s.meta, f.id))].filter(Boolean).join("\n") };
   if (!kind?.ledger || kind.name !== "approval") return ask;
   const path = pathOf(f.doc ?? ""), [file] = await s.gh.files(head, [path]);
   if (!file || file.sha !== f.version) refuse(`/${path} was changed after this approval was asked for. Set this one to withdrawn, and ask for a new one with the version it has now.`);
@@ -518,11 +519,47 @@ async function linkChanges(s, args, sent, targets, edit) {
 
 const COUNTED = 'leave out "sent_back". 2mem counts it itself.';
 
+/**
+ * What 2mem fills in for an event, such as the next date of one that repeats. See workOut in repeat.js, which decides it; here
+ * is looked up what it needs to know of the event or task that this one comes after. `together`: the new documents of this save.
+ */
+async function dated(s, f, old, { path, title }, together = []) {
+  const itself = s.app?.id === UPKEEP, ref = String(f.after ?? "").trim(), day = today(s), none = { set: {}, said: [], wrong: [] };
+  if (itself || !aboutDates(f, old)) return none;
+  let other = null, at = "";
+  if (ref) {
+    const to = pathOf(ref), is = (x) => x.path === to || N.fold(x.title) === N.fold(ref), same = old && String(old.after ?? "").trim() === ref;
+    if (is({ path, title })) return { ...none, wrong: ['"after" names this event itself. For days after it was last done, leave out "after" and "days_after", and use "repeats", such as "30 days after it was done"'] };
+    const beside = together.find((x) => ["event", "item"].includes(x.type) && is(x));
+    if (beside) { other = { title: beside.title, done: "", again: beside.type === "event" && beside.again }; at = beside.path; }
+    else {
+      const hits = (await M.lookup(s, ref)).filter((d) => ["event", "item"].includes(d.type) && (d.shown || (same && d.path === to))), [hit] = hits.length === 1 ? hits : hits.filter((d) => d.path === to);
+      if (hit) {
+        const { results } = await s.db.prepare("SELECT name, value FROM facts WHERE path = ? AND name IN ('last_done', 'repeats', 'after')").bind(hit.path).all(), fact = Object.fromEntries(results.map((r) => [r.name, r.value]));
+        // One that this AI may not see is not named, but it still counts.
+        other = { title: hit.shown ? hit.title : "the one before it", again: hit.type === "event" && !!(fact.repeats || fact.after), done: hit.type === "event" ? fact.last_done ?? "" : hit.status === "done" && hit.since ? localDay(hit.since, s.meta.zone) : "" };
+        at = hit.path;
+      }
+    }
+  }
+  const d = workOut({ f, old, today: day, other });
+  if (at && `/${at}` !== ref && !d.wrong.length) d.set.after = `/${at}`;
+  if (!d.wrong.length) s.dated.push(...d.said.map((t) => `"${title}": ${t}`));
+  return d;
+}
+/** Events that come after one of these, which was just done. They get their date in a moment, see calendar.js, so that no AI works it out as well. */
+async function nowFollow(s, paths) {
+  if (!paths.length) return [];
+  const { results } = await s.db.prepare(`SELECT DISTINCT d.title FROM links l JOIN documents d ON d.path = l.src JOIN facts x ON x.path = d.path AND x.name = 'after' AND ltrim(x.value, '/') = l.dst
+    WHERE l.dst IN (SELECT value FROM json_each(?)) AND l.src > 'event/' AND l.src < 'event0' AND d.status IN ('planned', 'done') AND ${M.visible(s)} LIMIT 5`).bind(JSON.stringify(paths)).all();
+  return results.length ? [`2mem gives ${results.map((r) => `"${r.title}"`).join(", ")} the date now, which takes a minute or two: ${results.length > 1 ? "they come" : "it comes"} after this. Do not set it yourself.`] : [];
+}
+
 export async function createNotes(s, args, approved) {
   const sent = checkCreate(args), ids = sent.map(() => N.newId());
   return save(s, async (head) => {
     const list = await linkNew(s, sent);
-    const build = async (x, i) => {
+    const build = async (x, i, docs) => {
       const { type, body, relates_to: rel, fields: sent, ...top } = x, title = N.cleanTitle(x.title);
       const kind = typeNamed(s.types, type), own = (kind?.fields ?? []).map((k) => k.name);
       // Some apps fill in every field they know, with nothing in the ones they do not use.
@@ -543,10 +580,16 @@ export async function createNotes(s, args, approved) {
       const relates = (rel ?? []).map((r) => (r && typeof r === "object" && r.path ? { ...r, path: `/${pathOf(r.path)}` } : r));
       const status = N.stateWord(x.status || undefined, kind) ?? (type === "original" ? "stable" : isAgent(s) && kind?.ledger && type === "item" && !N.isWorkArea(N.areaOf(rest)) ? "suggested" : firstState(kind));
       if (s.places.has(path)) rest.rank = s.places.get(path).rank;
+      if (kind?.ledger && type === "event") {
+        const d = await dated(s, { ...rest, status }, null, { path, title }, docs.map((y) => ({ path: `${N.folderOf(y.type)}/${N.slug(N.cleanTitle(y.title))}.md`, title: N.cleanTitle(y.title), type: y.type, again: !!(y.fields?.repeats || y.fields?.after) })));
+        if (d.wrong.length) refuse(`Document ${i + 1}, "${title}": ${d.wrong.join(". ")}.`);
+        Object.assign(rest, d.set);
+      }
       const text = N.compose({ ...rest, title, type, id: ids[i], status, relates_to: relates, body }, own);
       return { path, text, body, added: body };
     };
     const makeAll = async (docs) => {
+      s.dated = [];
       s.places = await placesFor(s, docs.filter((x) => x.type === "item").map((x) => ({ path: `item/${N.slug(N.cleanTitle(x.title))}.md`, place: x.fields?.rank })));
       const all = await Promise.all(docs.map(build));
       if (new Set(all.map((m) => m.path)).size < all.length) refuse("Two of these documents would get the same file name. Give them clearly different titles.");
@@ -647,7 +690,8 @@ const stillToAsk = (s, notes) => notes.filter((n) => typeNamed(s.types, n.fields
 
 /** Things worth doing next. Nothing here is ever done automatically. Possible links come later, see hints.js. */
 async function advice(s, notes, texts, warnings, write) {
-  const out = warnings.map((w) => `Note: ${w}`);
+  const out = [...s.dated ?? [], ...warnings.map((w) => `Note: ${w}`)];
+  out.push(...await nowFollow(s, notes.filter((n) => ["item", "event"].includes(N.typeOfPath(n.path)) && (s.finished?.has(n.path))).map((n) => n.path)));
   for (const n of notes) {
     const saved = write.find((w) => w.path === n.path)?.saved;
     if (n.fields.status === "unfinished") out.push(`"${n.fields.title}" is marked unfinished. Add the next part with "append"${saved ? ` and version ${saved.slice(0, 10)}` : ""}. With the last part, set the status to ${startStates({ types: s.types, processes: s.processes ?? [], name: N.typeOfPath(n.path), fields: n.fields }).join(" or ")} in the same save.`);
@@ -695,7 +739,7 @@ export async function updateNotes(s, args, approved, { recordsOnly = false } = {
   if (s.answer) sent = await Promise.all(sent.map(async (c) => ({ ...c, edits: await Promise.all(c.edits.map(async (e) => (["set", "add"].includes(e?.op) && e.field === "relates_to" ? { ...e, value: await followedLinks(s, e.value, e.op === "set") } : e))) })));
   notTheRules(s, sent.map((c) => c.doc));
   return save(s, async (head) => {
-    s.ends = new Map();
+    s.ends = new Map(); s.dated = []; s.finished = new Set();
     const targets = await Promise.all(sent.map((c) => findOne(s, c.doc, c.edits.find((e) => e?.op === "restore"))));
     const other = recordsOnly && targets.find((p) => !OBJECTS.includes(N.typeOfPath(p)));
     if (other) refuse(`save_record is only for records of 2mem's objects: ${OBJECTS.join(", ")}. /${other} is a document. Use update_doc for it.`);
@@ -782,20 +826,32 @@ export async function updateNotes(s, args, approved, { recordsOnly = false } = {
         text = N.join(setField(note.header, "sent_back", times + (again ? 1 : 0)), note.body);
         note = N.parse(path, text);
       }
+      // An event that repeats is not over when it is done: it gets its next date. The step that was asked for is the one the rules are about.
+      const asked = note;
+      if (kind?.ledger && ["item", "event"].includes(kind.name) && note.fields.status === "done" && old.fields.status !== "done") s.finished.add(path);
+      if (kind?.ledger && kind.name === "event" && file && text !== before && note.header !== null && !note.headerError && !old.headerError && c.edits[0].op !== "restore") {
+        const d = await dated(s, note.fields, old.fields, { path, title: note.fields.title });
+        for (const w of d.wrong) errors.push(`${name}: ${w}`);
+        if (!d.wrong.length && Object.keys(d.set).length) {
+          text = N.join(Object.entries(d.set).reduce((h, [k, v]) => setField(h, k, v), note.header), note.body);
+          note = N.parse(path, text);
+          whole[i] = [...r.whole, ...d.said];
+        }
+      }
       if (text.length > N.MAX_NOTE) errors.push(`${name} would be ${text.length} characters, more than 2mem can look after. Split it into linked documents.`);
       const knownProblems = new Set(file ? N.problems(old, s.areas, s.types).map((p) => p.code) : []);
       for (const p of N.problems(note, s.areas, s.types)) (knownProblems.has(p.code) ? warnings : errors).push(`${name}: ${p.text}${file ? "" : '. To bring it back all the same, put a "set" edit that corrects this after the restore, in the same call'}`);
       if (file && !old.headerError && text !== before) {
-        const rule = stepOf(s, note, old.fields.status ?? ""), type = N.typeOfPath(path);
+        const rule = stepOf(s, asked, old.fields.status ?? ""), type = N.typeOfPath(path);
         for (const w of rule.wrong) errors.push(`${name}: ${w}`);
         for (const k of fixedChanged(kind, old.fields, note.fields)) errors.push(`${name}: "${k}" cannot be changed after the first save. Make a new document of the type ${type} instead`);
         if (rule.approval && !rule.wrong.length) {
-          if (note.body !== old.body || content(note.fields) !== content(old.fields)) errors.push(`${name}: this step needs an approval of the text as it was, so change only the status in this save`);
+          if (asked.body !== old.body || content(asked.fields) !== content(old.fields)) errors.push(`${name}: this step needs an approval of the text as it was, so change only the status in this save`);
           else if (!await isApproved(s.db, path, file.sha)) errors.push(`${name}: this step needs the person's approval of this version first. Make a document of the type approval with doc "/${path}" and version "${file.sha.slice(0, 10)}", and set its status to given. The person is asked then`);
         }
         const left = processesFor(s.processes ?? [], type, old.fields).filter((p) => p.moves.some(([, , only]) => only?.by || only?.approval) && !processesFor([p], type, note.fields).length);
         if ((rule.asks.length || (again && times > 0)) && !rule.wrong.length) {
-          asks.push(await askForStep(s, head, note, old));
+          asks.push(await askForStep(s, head, asked, old));
           if (note.body === old.body && content(note.fields) === content(old.fields)) said.add(path);
         }
         for (const p of left) asks.push({ title: `Take "${old.fields.title ?? path}" out of the process "${p.name}"`, detail: `${name} would no longer be held to the steps of ${p.name}: ${p.about}` });
@@ -814,7 +870,7 @@ export async function updateNotes(s, args, approved, { recordsOnly = false } = {
       }
       // Bringing back a deleted document, or one whose header cannot be read, must not be a way around its steps.
       if ((!file || (old.headerError && c.edits[0].op === "restore")) && !startStates({ types: s.types, processes: s.processes ?? [], name: N.typeOfPath(path), fields: note.fields }).includes(note.fields.status) && stepOf(s, note, undefined).wrong.length) {
-        asks.push({ title: `Bring back "${note.fields.title ?? path}" as "${note.fields.status}"`, detail: [file ? `The lines at the top of ${name} cannot be read. It would have this status again, without going through its steps.` : `${name} was deleted. It would be there again with this status, without going through its steps.`, kind?.ledger && kind.name === "grant" && grantInWords(note.fields)].filter(Boolean).join("\n") });
+        asks.push({ title: `Bring back "${note.fields.title ?? path}" as "${note.fields.status}"`, detail: [file ? `The lines at the top of ${name} cannot be read. It would have this status again, without going through its steps.` : `${name} was deleted. It would be there again with this status, without going through its steps.`, kind?.ledger && kind.name === "grant" && grantInWords(note.fields, isLogGrant(s.meta, note.fields.id))].filter(Boolean).join("\n") });
       }
       notes.push(note); texts.push(c.edits.map((e) => e.with ?? e.text ?? "").join("\n"));
       write.push({ path, text, before, sha: file?.sha, mapped: !!file, note, old, added: newText(note.body, c.edits.map((e) => e.with ?? e.text ?? "").filter((t) => typeof t === "string")) });

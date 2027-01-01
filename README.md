@@ -34,7 +34,7 @@ It takes about 15 minutes, on a computer. Nothing to install and no code to writ
 - [Everyday use](guide/use.md): what 2mem does, confidential documents, editing by hand, updating, stopping.
 - [What your AI may do](guide/permissions.md), and how to change it in Claude, Gemini, ChatGPT and Grok.
 - [Update your 2mem](guide/update.md): how you hear about a new version, and what to press.
-- [Tasks and other objects](guide/objects.md): your tasks, approvals and connections in 2mem. Off until you switch them on.
+- [Tasks and other objects](guide/objects.md): your tasks, what comes up on a day, approvals and connections in 2mem. Off until you switch them on.
 - [Agents](guide/agents.md): AIs that work without you see only what you grant them, and what they want to change waits for your yes.
 - [Keeping your documents tidy](guide/upkeep.md): once a week 2mem suggests what to join, split, rename or link. You say yes or no.
 - [The free daily allowance](guide/allowance.md): how much of it 2mem uses, and what happens when little is left.

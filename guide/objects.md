@@ -1,8 +1,8 @@
 # Tasks and other objects
 
 2mem can also keep the things you and your AIs work with, as **objects**. The first of them are your tasks: what has to be done, who has
-the next move, and what was promised for when. All your AIs then work from the same list. Assignments, approvals, connections, roles and
-grants are objects too. An object is a kind of thing, such as a task, and each single task is a **record** of it. They are off until you
+the next move, and what was promised for when. All your AIs then work from the same list. [Events](#events-what-comes-up-on-a-day) are what
+comes up on a day, such as a yearly report or a meeting. Assignments, approvals, connections, roles and grants are objects too. An object is a kind of thing, such as a task, and each single task is a **record** of it. They are off until you
 switch them on, and without them nothing changes.
 
 ## Switch them on
@@ -17,7 +17,7 @@ You can also do it under **Settings**, where you switch them off again.
 **Objects** shows your tasks side by side: to do, being worked on, waiting, and done in the last 7 days. Add a task at the top. Under each
 task are buttons for the next step, such as **Start** and **Done**, and under **Change** you give it a day, an importance, or the name of
 who has the next move. Below the columns is a link to all finished and dropped tasks. When you add a task you finished before, such as
-"Pay the rent", 2mem puts that one back on your list, with the new day. The tabs lead to your assignments, approvals, connections, roles and grants, with a button to add one.
+"Pay the rent", 2mem puts that one back on your list, with the new day. The tabs lead to your events, assignments, approvals, connections, roles and grants, with a button to add one.
 
 **In order**, at the top of the same page, shows all your open tasks in the order in which your AIs take them. To put them in an order of
 your own, type a number at a task and press **Move**. Number 1 comes first. The task that had that number, and those after it, move down by
@@ -28,7 +28,8 @@ list, but not in your order yet. A task you open again starts there too.
 not among your first five, is shown above the list, so that you can decide. An AI can suggest a better place too.
 
 **Home** shows the tasks that cannot wait: first what is late, then the first five of your own order, what is due in the next 7 days, what
-is being worked on, what has waited for more than two weeks, and what is of high importance.
+is being worked on, what has waited for more than two weeks, and what is of high importance. Above them are the events that are late or
+coming up.
 
 **Log** shows [what happened](#what-happened), day by day.
 
@@ -58,11 +59,84 @@ one area, or for what one agent works on.
 **What is stuck** shows from version 2.0.5: lists say since when a task is in its state, whatever was written in it since. Ask for example
 "which tasks are in the same state since before December?"
 
-## The six kinds of object
+## Events: what comes up on a day
+
+From version 2.0.6, 2mem can keep what comes up on a day: a report you have to file, a permit to renew, a board meeting, a filter to change.
+A task is finished once. An **event** can come back: there is one record for it, with its next date, and when it is done it gets the date
+after that by itself.
+
+- "The annual report of the garden club is due every year on May 1, to the state office. Show it 60 days before."
+- "What is coming up?" or "Show me the compliance calendar."
+- "The annual report is filed."
+- "Skip the meeting of this month."
+
+On your 2mem page, open **Objects** and press **Events**. They are in groups: late, coming up now, later, and without a date yet. Press
+**Done**, or **Skip this one** for one that repeats. Under **Change** you give it another date, or say that it was done on an earlier day.
+
+### How it can come back
+
+| How | What you can write |
+|---|---|
+| **Once** | Only a date |
+| **On the same date** | `every year on May 1`, `every month on day 15`, `every month on the last day`, `every 3 months on day 15` |
+| **After so many days** | `every 10 days`, counted from the date it has. Or `30 days after it was done`, counted from the day you did it |
+| **On a day of the week** | `every week on Monday and Thursday`, `every 2 weeks on Friday`, `every month on the second Tuesday`, `every year on the last Friday of March` |
+| **So many days after something else** | Choose another event or a task, and the number of days, such as "send the minutes 5 days after the board meeting" |
+
+2mem works out the dates, so no AI has to count them. It writes the rule down in one fixed way, and refuses what can mean two things, such as
+"biweekly".
+
+- **A month that is too short:** the 31st becomes the last day of that month, and February 29 becomes February 28.
+- **You moved one date:** the next one goes by the rule again. A report that was due May 1 and that you could send on May 15 is back on May 1
+  a year later.
+- **After something else:** the event waits without a date until the other one is done. Then 2mem gives it its date, within a few minutes.
+  When the other one comes back, so does this one.
+
+### One date at a time, or every date for a year
+
+Some events you want to see only when the next one is near. Others take up your days long before, and you want to know about them when you plan.
+So each event that repeats shows in one of two ways:
+
+- **One date at a time:** only its next date. This is usual for compliance and other events.
+- **Every date for a year ahead:** each time it comes back in that year. This is usual for meetings.
+
+You choose it when you add the event, later under **Change**, or by asking: "Show every date of the pool cleaning." There is still one record. 2mem
+works the dates out from it, so there are no copies to keep up.
+
+- **To plan:** ask "What do I have in March?" or "Am I free on June 8?" Your AI then gets every date in that time, and is told which events
+  show only their next one. On your 2mem page, press **Every date** under **Events**.
+- **One later date is different:** "The board meeting of June is on the 16th", or "There is no meeting in July." On the page, choose that date
+  under **Change**. To undo it, give that date its own day again. The other dates stay as they are.
+- **What is not known yet:** an event that comes so many days after it was done, or after something else, shows only its next date.
+
+2mem does not see your other calendars. When you plan something, have your AI look in those as well.
+
+### What it holds
+
+| Field | What it means |
+|---|---|
+| **kind** | `compliance`, for what has to be filed, paid or renewed for somebody else, `meeting`, or `other` |
+| **date** | The day it is on or due. A time of day goes in the text |
+| **repeats**, or **after** and **days_after** | How it comes back, as above |
+| **show** | `next` for one date at a time, or `year` for every date for a year ahead |
+| **exceptions** | Single later dates that are different, such as `2027-06-08 to 2027-06-16` or `2027-07-13 skipped` |
+| **notice_days** | How many days before its date it shows as coming up, also on **Home**. Without it: 30 for compliance, and 7 for the others |
+| **organization**, **authority** | Who it is for, and who it goes to |
+| **last_done** | The day it was last done. 2mem fills it in |
+
+**Something you have to file is never left out.** When you are two months late with a monthly report and finish the first one, the next date
+is the month after that, and it says that it is late. Meetings and other events go on to the next date that is still to come, and 2mem tells
+you which ones it left out.
+
+An event starts as **planned**. From there it can be **done**, **skipped** when it repeats, or **cancelled**, which ends it for good. An
+event that is over can be planned again. 2mem sends you no messages: you see what comes up on **Home**, and when you ask an AI.
+
+## The seven kinds of object
 
 | Type | What it is for |
 |---|---|
 | **item** | A task: its state, who has the next move, the promised day, its importance, its place in your own order, and the AI that works on it |
+| **event** | [What comes up on a day](#events-what-comes-up-on-a-day), once or again and again, such as a yearly report or a meeting |
 | **assignment** | [One piece of work handed to one AI](#assignments-work-you-hand-to-an-ai), or to one session of it, and what came of it |
 | **approval** | Your yes to exactly one version of a document. When the document changes, that yes no longer counts for it |
 | **connection** | A service that an AI uses, whether it works, and where its key is kept. Never the key itself |

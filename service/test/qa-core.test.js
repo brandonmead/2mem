@@ -69,11 +69,11 @@ test("an impossible day is refused, in a search and in a field", async () => {
 
 test("with the ledger off and no agent, the list of events says that nothing is written then", async () => {
   const sv = await service({});
-  const r = await call(sv, "find_docs", { type: "event" });
+  const r = await call(sv, "find_docs", { type: "log" });
   assert.match(r.text, /kept only while objects are switched on/);
   assert.match(r.text, /read_doc with show history/);
   assert.ok(!/in the last 90 days/.test(r.text));
-  assert.match((await import("../src/tools.js")).TOOLS.find((t) => t.name === "find_docs").inputSchema.properties.type.description, /"event" \(needs objects switched on\)/);
+  assert.match((await import("../src/tools.js")).TOOLS.find((t) => t.name === "find_docs").inputSchema.properties.type.description, /"log" \(needs objects switched on\)/);
 });
 
 test("confidential and locked take true, false, yes or no in a tool call, and nothing else", async () => {

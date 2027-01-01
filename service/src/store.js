@@ -3,7 +3,7 @@
 import pkg from "../package.json" with { type: "json" };
 import { TYPES } from "./note.js";
 
-const SCHEMA = 11;
+const SCHEMA = 12;
 
 // What every document was like at the last check: which version, and how much text. `closed` is about confidential ones.
 const BASELINE = "CREATE TABLE IF NOT EXISTS baseline (path TEXT PRIMARY KEY, sha TEXT NOT NULL, title TEXT NOT NULL, closed INTEGER NOT NULL, chars INTEGER NOT NULL) WITHOUT ROWID";
@@ -130,6 +130,10 @@ const CHANGES = {
   10: ["ALTER TABLE meanings ADD COLUMN compared TEXT NOT NULL DEFAULT ''"],
   // The last change of any kind is the earliest day that is sure.
   11: ["ALTER TABLE documents ADD COLUMN since TEXT", "UPDATE documents SET since = updated WHERE since IS NULL"],
+  // The log went by the name "event" until 2.0.6, and an event is something else since. What a grant from before opens stays the
+  // same, and its text cannot change, so it is written down here which ones those are. Also when there are none: a later one is none of them.
+  12: [`INSERT INTO meta (k, v) SELECT 'log_grants', json_group_array(d.id) FROM documents d JOIN facts x ON x.path = d.path AND x.name = 'types'
+    WHERE d.path > 'grant/' AND d.path < 'grant0' AND d.id IS NOT NULL AND instr(char(10) || lower(x.value) || char(10), char(10) || 'event' || char(10)) > 0 ON CONFLICT (k) DO NOTHING`],
 };
 
 /** Everything in `meta`, creating the tables the first time. */

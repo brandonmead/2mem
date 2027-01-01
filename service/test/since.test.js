@@ -115,7 +115,7 @@ test("a library that is there already: the last change is the earliest sure day,
   const put = (path, status, updated) => db.db.prepare("INSERT INTO documents (path, sha, type, title, description, status, area, confidential, size, updated, problems) VALUES (?, 'a', 'item', 'X', '', ?, 'home', 0, 5, ?, '[]')").run(path, status, updated);
   put("item/a.md", "queued", moment(-9)); put("item/b.md", "queued", null);
   const day1 = await loadMeta(db), row = (p) => ({ ...db.db.prepare("SELECT status, since FROM documents WHERE path = ?").get(p) });
-  assert.equal(day1.schema, "11"); assert.ok(day1.since_from > moment(-1));
+  assert.equal(day1.schema, "12"); assert.ok(day1.since_from > moment(-1));
   assert.deepEqual([row("item/a.md").since, row("item/b.md").since], [moment(-9), null]);
   // A document without a date gets one later, and then this one as well.
   db.db.exec(`UPDATE documents SET updated = '${moment(-5)}' WHERE path = 'item/b.md'`);

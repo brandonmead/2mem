@@ -125,8 +125,8 @@ test("what happened: a page of which nothing can be shown says that there is mor
   await t.mine.use("create_doc", { docs: ["\u764c", "Anna breast cancer diagnosis", "D\u00e9p\u00f4t"].map((x) => doc(x)) });
   for (const reason of ["\u66f8\u304d\u8db3\u3059\u764c\u306e\u8a18\u9332", long, "About the depot"]) await t.mine.use("update_doc", { ...edit("Soil", { op: "append", text: reason }), reason });
   for (const x of ["\u764c", "Anna breast cancer diagnosis", "D\u00e9p\u00f4t"]) await t.mine.use("update_doc", edit(x, { op: "set", field: "confidential", value: true }));
-  const { text } = await t.other.use("find_docs", { type: "event" });
+  const { text } = await t.other.use("find_docs", { type: "log" });
   assert.ok(!/anna|\u764c|depot|d\u00e9p\u00f4t/i.test(text), text);
-  const page = (await t.other.use("find_docs", { type: "event", query: "depot", limit: 1 })).text;
+  const page = (await t.other.use("find_docs", { type: "log", query: "depot", limit: 1 })).text;
   assert.ok(!/depot/i.test(page.replace(/"depot"/g, "")), page);
 });

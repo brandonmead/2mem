@@ -47,6 +47,26 @@ moves:
   - {from: running, to: cancelled, needs: stop_reason}
   - {from: returned, to: [done, sent]}
   - {from: failed, to: [sent, cancelled]}`,
+  event: `type: event
+description: "what comes up on a day, once or again and again, such as a yearly report or a meeting"
+fields:
+  - {name: kind, values: [compliance, meeting, other], required: true, about: "compliance is what has to be filed, paid or renewed for somebody else"}
+  - {name: date, kind: date, about: the day it is on or due. One that repeats always shows its next day here}
+  - {name: repeats, about: "how it comes back, such as every year on May 1, every 10 days, every week on Monday, every month on the second Tuesday, or 30 days after it was done"}
+  - {name: after, about: "instead of repeats: the event or task it comes after, such as the meeting before the minutes"}
+  - {name: days_after, kind: number, about: how many days after that one is done}
+  - {name: show, values: [next, year], about: "next shows one date at a time, year shows every date for a year ahead. Without it: year for a meeting, next for others"}
+  - {name: exceptions, kind: list, about: "single later dates that are different, such as 2026-06-09 to 2026-06-16, or 2026-07-14 skipped"}
+  - {name: notice_days, kind: number, about: "how many days before it has to show. Without it: 30 for compliance, 7 for others"}
+  - {name: organization, about: the organization or person it is for}
+  - {name: authority, about: who it goes to}
+  - {name: last_done, kind: date, about: the day it was last done. 2mem fills this in}
+  - {name: after_done, kind: date, about: the day from which days_after was counted. 2mem fills this in}
+states: [planned, done, skipped, cancelled]
+start: planned
+moves:
+  - {from: planned, to: [done, skipped, cancelled]}
+  - {from: [done, skipped, cancelled], to: planned}`,
   card: `type: card
 description: what a role for an AI is there for, and how it works. Instructions only
 fields:
@@ -98,7 +118,7 @@ moves:
 export const OBJECTS = Object.keys(FILES);
 
 /** Changes when the types above do, so that a copy of 2mem that was updated takes the new ones. */
-export const LEDGER_PRINT = "ledger 6";
+export const LEDGER_PRINT = "ledger 7";
 export const ledgerTypes = () => Object.entries(FILES).map(([name, text]) => parseType(`${TYPES_FOLDER}${name}.md`, `---\n${text}\n---\n`, { ledger: true }).type);
 
 const LONG = 14, SOON = 7;

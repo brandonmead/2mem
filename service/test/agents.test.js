@@ -271,7 +271,7 @@ test("what an agent sent while the day's allowance was used up is still only a s
 
 test("the allowance: finding out what an agent may do reads few rows, also in a large library", async () => {
   const t = await two(HOME_WRITE), plan = t.db.db.prepare(`EXPLAIN QUERY PLAN ${GRANTS}`).all().map((p) => p.detail);
-  assert.ok(plan.length && plan.every((p) => /^(SEARCH|USE)/.test(p)), plan.join("; "));
+  assert.ok(plan.length && plan.every((p) => /^(SEARCH|USE|SCALAR SUBQUERY)/.test(p)), plan.join("; "));
 });
 
 test("what is meant for the owner is not used up by an agent", async () => {
