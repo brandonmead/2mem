@@ -279,7 +279,7 @@ test("the same call as text waits for the next day like any other", async () => 
 
 test("the tools name the ledger's own fields, and hold nothing that strict readers refuse", () => {
   const create = TOOLS.find((t) => t.name === "save_record").inputSchema.properties.docs.items.properties.fields;
-  const own = new Set(ledgerTypes().flatMap((t) => t.fields.map((f) => f.name))); own.delete("suggested_by"); own.delete("sent_back");
+  const own = new Set(ledgerTypes().flatMap((t) => t.fields.map((f) => f.name))); for (const k of ["suggested_by", "sent_back", "after_done"]) own.delete(k);
   assert.deepEqual(Object.keys(create.properties).sort(), [...own].sort());
   const known = new Set(["type", "description", "properties", "items", "required", "enum", "minItems", "maxItems", "minimum", "maximum"]);
   const walk = (s, at) => {
@@ -310,8 +310,8 @@ test("a page of a search, a part that is not there and a tag nobody uses are exp
 test("an event search says which days it looked at, and a list says what was deleted", async () => {
   const t = await start({ "concept/x.md": note({ title: "X", body: "Y." }), "concept/pill.md": note({ title: "Pill", area: "health", body: "Z." }) });
   const today = new Date().toISOString().slice(0, 10);
-  assert.match((await t.mine.use("find_docs", { type: "event", query: "zebra", changed_since: today })).text, new RegExp(`Nothing like that was written down since ${today}`));
-  assert.match((await t.mine.use("find_docs", { type: "event", query: "zebra" })).text, /in the last 90 days/);
+  assert.match((await t.mine.use("find_docs", { type: "log", query: "zebra", changed_since: today })).text, new RegExp(`Nothing like that was written down since ${today}`));
+  assert.match((await t.mine.use("find_docs", { type: "log", query: "zebra" })).text, /in the last 90 days/);
   await t.mine.use("delete_doc", { doc: "X" }); await t.yes((await t.ask()).id);
   // An agent without a grant for that area does not hear that there was one.
   const agent = await t.robot();

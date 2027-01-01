@@ -24,10 +24,10 @@ const versionOf = (sv, path) => sv.db.db.prepare("SELECT sha FROM documents WHER
 const save = async (sv, content) => { const s = await sv.session(), { version } = await readSettings(s); return changeSettings(s, { text: content, version, sure: false }); };
 
 test("the types of the ledger are written without a mistake, and nobody else can take their names", () => {
-  assert.deepEqual(ledgerTypes().map((t) => t.name), ["item", "assignment", "card", "connection", "approval", "grant"]);
+  assert.deepEqual(ledgerTypes().map((t) => t.name), ["item", "assignment", "event", "card", "connection", "approval", "grant"]);
   for (const t of ledgerTypes()) assert.ok(describe(t).length > 40);
   assert.match(parseType("_meta/types/item.md", "---\ntype: item\ndescription: x\n---\n").wrong.join(), /a name 2mem keeps for its own objects/);
-  assert.match(parseType("_meta/types/event.md", "---\ntype: event\ndescription: x\n---\n").wrong.join(), /a name 2mem keeps for its own objects/);
+  for (const t of ["event", "log"]) assert.match(parseType(`_meta/types/${t}.md`, `---\ntype: ${t}\ndescription: x\n---\n`).wrong.join(), /a name 2mem keeps for its own objects/);
 });
 
 test("with the ledger off nothing is different, and files in its folders are not taken for documents", async () => {

@@ -84,9 +84,9 @@ test("giving an approval through save_record still asks the person, and their ye
 
 test("save_record makes no document of any other kind, and then saves nothing at all", async () => {
   const t = await setup({ "_meta/types/book.md": BOOK }), before = t.files();
-  for (const type of ["concept", "record", "Record", "original", "book", "event", "board", "nothing"]) {
+  for (const type of ["concept", "record", "Record", "original", "book", "log", "board", "nothing"]) {
     const r = await t.make(doc("item", "Good"), doc(type, "Sneaky"));
-    assert.ok(r.error, type); assert.match(r.text, /^NOT SAVED[\s\S]*Number 2, "Sneaky": save_record is only for records of 2mem's objects: item, assignment, card, connection, approval, grant\. [\s\S]*Use create_doc/, type);
+    assert.ok(r.error, type); assert.match(r.text, /^NOT SAVED[\s\S]*Number 2, "Sneaky": save_record is only for records of 2mem's objects: item, assignment, event, card, connection, approval, grant\. [\s\S]*Use create_doc/, type);
   }
   assert.deepEqual(t.files(), before);
   // Nor afterwards: a record stays what it is.

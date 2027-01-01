@@ -172,7 +172,7 @@ test("the title of something confidential does not reach the log that AIs can re
   assert.match(t.hub.text("item/pills.md"), /status: queued/);
   const { results } = await t.db.prepare("SELECT title, closed FROM events WHERE instr(title, 'secret pills')").all();
   assert.ok(results.length === 2 && results.every((e) => e.closed === 1), JSON.stringify(results));
-  assert.ok(!(await t.claude.use("find_docs", { type: "event" })).text.includes("secret pills"));
+  assert.ok(!(await t.claude.use("find_docs", { type: "log" })).text.includes("secret pills"));
 });
 
 test("a type for a folder that has files asks once more, and a name keeps its letters or is refused", async () => {
@@ -214,7 +214,7 @@ test("a link is not made when what it leads to became confidential, and an old v
     t.hub.push(files); await t.night(6);
     assert.doesNotMatch(t.hub.text(S), /relates_to/, how);
     assert.match((await t.db.prepare("SELECT result FROM asks").first()).result, /confidential now/, how);
-    for (const args of [{}, { type: "event" }, { query: "secret illness" }]) assert.doesNotMatch((await t.claude.use("find_docs", args)).text, /Link to|secret-illness/, how);
+    for (const args of [{}, { type: "log" }, { query: "secret illness" }]) assert.doesNotMatch((await t.claude.use("find_docs", args)).text, /Link to|secret-illness/, how);
   }
   // Renamed in between: the link goes to its new name.
   const r = await setup(docs); await pair(r);

@@ -16,7 +16,7 @@ const edit = (doc, ...edits) => ({ changes: [{ doc, edits }] });
 const set = (doc, field, value) => edit(doc, { op: "set", field, value });
 const doc = (title, more = {}) => ({ type: "concept", title, description: `About ${title}.`, body: `Text of ${title}.`, area: "home", ...more });
 const HOME_WRITE = { "grant/home.md": grant("Home", "agent: researcher\naccess: write\nareas:\n  - home\n") };
-const EVENTS_TOO = { "grant/home.md": grant("Home", "agent: researcher\naccess: write\ntypes:\n  - concept\n  - event\n") };
+const EVENTS_TOO = { "grant/home.md": grant("Home", "agent: researcher\naccess: write\ntypes:\n  - concept\n  - log\n") };
 const idIn = (text) => /approve\/([\w-]+)/.exec(text)[1];
 
 async function three(files = {}) {
@@ -89,19 +89,19 @@ test("what was written down about a document is said without its name once it is
   assert.equal(await fileEvents(await t.session({ app: undefined })), true);
   const path = "_meta/events/2026-12-10.md";
   assert.match(t.hub.text(path), /diagnosis\.md/);
-  assert.match((await t.other.use("find_docs", { type: "event", query: "diagnosis" })).text, /concept\/diagnosis\.md/);
+  assert.match((await t.other.use("find_docs", { type: "log", query: "diagnosis" })).text, /concept\/diagnosis\.md/);
   await t.mine.use("update_doc", set("Diagnosis", "confidential", true));
-  const list = (await t.other.use("find_docs", { type: "event" })).text, file = (await t.other.use("read_doc", { doc: `/${path}` })).text;
+  const list = (await t.other.use("find_docs", { type: "log" })).text, file = (await t.other.use("read_doc", { doc: `/${path}` })).text;
   for (const text of [list, file]) { assert.ok(!/diagnosis\.md|the Diagnosis/.test(text), text); assert.equal(text.match(/something confidential/g).length >= 2, true); assert.match(text, /Prediagnosis/); }
-  assert.ok(!/something confidential|diagnosis\.md/.test((await t.other.use("find_docs", { type: "event", query: "diagnosis" })).text));
+  assert.ok(!/something confidential|diagnosis\.md/.test((await t.other.use("find_docs", { type: "log", query: "diagnosis" })).text));
   await t.openFor(t.mine);
-  assert.match((await t.mine.use("find_docs", { type: "event", query: "diagnosis" })).text, /concept\/diagnosis\.md/);
+  assert.match((await t.mine.use("find_docs", { type: "log", query: "diagnosis" })).text, /concept\/diagnosis\.md/);
 });
 
 test("an agent cannot find out from its own events whether a name it guesses is there", async () => {
   const t = await three({ ...EVENTS_TOO, "concept/pills.md": note({ title: "Pills", area: "health" }) });
   await t.agent.use("read_doc", { doc: "Pills" }); await t.agent.use("read_doc", { doc: "Nothing here" });
-  const list = (await t.agent.use("find_docs", { type: "event", status: "refused" })).text;
+  const list = (await t.agent.use("find_docs", { type: "log", status: "refused" })).text;
   assert.match(list, /read_doc Pills/); assert.match(list, /read_doc Nothing here/); assert.ok(!/something confidential/.test(list));
   await t.db.prepare("UPDATE events SET id = id - 2 * 86400000").run();
   while (await fileEvents(await t.session({ app: undefined })));

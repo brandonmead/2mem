@@ -124,13 +124,13 @@ test("what happened is written down: saved, suggested, answered, refused, and by
   assert.deepEqual(short, ["the owner owner", "the owner owner", "Claude saved", "Robot suggested", "Robot refused", "Claude refused", "Robot declined", "the owner owner"]);
   assert.equal(all[4].n, 2, "the same again counts up"); assert.equal(all[2].why, "Nightly research");
   assert.match(all[5].why, /not there|exact/); assert.match(all[6].why, /Answered in a chat, as Claude says/); assert.equal(all[7].title, "Robot: paused");
-  const list = (await t.mine.use("find_docs", { type: "event" })).text;
+  const list = (await t.mine.use("find_docs", { type: "log" })).text;
   assert.match(list, /^What happened, newest first[\s\S]*- \d\d:\d\d[^\n]* the owner: Robot: paused[\s\S]*Robot, refused: something confidential \(2 times\)[\s\S]*Claude, saved: /);
-  assert.ok(!(await t.mine.use("find_docs", { type: "event", status: "refused" })).text.includes("saved:"));
-  assert.match((await t.mine.use("find_docs", { type: "event", query: "silt robot" })).text, /Robot, declined[\s\S]*Robot, suggested/);
-  assert.match((await t.mine.use("find_docs", { type: "event", status: "stable" })).text, /must be one of: saved, suggested/);
-  assert.match((await t.mine.use("find_docs", { type: "event", limit: 2 })).text, /There are more\. Call this again with page 2/);
-  assert.match((await t.mine.use("find_docs", { type: "event", changed_since: localDay(new Date(Date.now() + 2 * DAY).toISOString(), "UTC") })).text, /Nothing like that/);
+  assert.ok(!(await t.mine.use("find_docs", { type: "log", status: "refused" })).text.includes("saved:"));
+  assert.match((await t.mine.use("find_docs", { type: "log", query: "silt robot" })).text, /Robot, declined[\s\S]*Robot, suggested/);
+  assert.match((await t.mine.use("find_docs", { type: "log", status: "stable" })).text, /must be one of: saved, suggested/);
+  assert.match((await t.mine.use("find_docs", { type: "log", limit: 2 })).text, /There are more\. Call this again with page 2/);
+  assert.match((await t.mine.use("find_docs", { type: "log", changed_since: localDay(new Date(Date.now() + 2 * DAY).toISOString(), "UTC") })).text, /Nothing like that/);
 });
 
 test("what happened to something confidential is said without its name, and cannot be found by it", async () => {
@@ -138,18 +138,18 @@ test("what happened to something confidential is said without its name, and cann
   await t.mine.use("create_doc", { ...make("concept", "Diagnosis", { area: "health" }), reason: "A new diagnosis" });
   const last = (await t.events()).at(-1);
   assert.equal(last.closed, 1); assert.match(last.title, /diagnosis/);
-  const list = (await t.mine.use("find_docs", { type: "event" })).text;
+  const list = (await t.mine.use("find_docs", { type: "log" })).text;
   assert.match(list, /Claude, saved: something confidential/); assert.ok(!/iagnosis/.test(list));
-  assert.match((await t.mine.use("find_docs", { type: "event", query: "diagnosis" })).text, /Nothing like that/);
+  assert.match((await t.mine.use("find_docs", { type: "log", query: "diagnosis" })).text, /Nothing like that/);
   await t.db.prepare("UPDATE apps SET confidential = 1, open_until = unixepoch() + 600 WHERE name = 'Claude'").run();
-  assert.match((await t.mine.use("find_docs", { type: "event", query: "diagnosis" })).text, /concept\/diagnosis\.md\. A new diagnosis/);
+  assert.match((await t.mine.use("find_docs", { type: "log", query: "diagnosis" })).text, /concept\/diagnosis\.md\. A new diagnosis/);
 });
 
 test("an agent sees what happened only when a grant names it", async () => {
   const t = await crew();
-  assert.match((await t.agent.use("find_docs", { type: "event" })).text, /only when the person grants it the type event by name/);
-  t.hub.push({ "grant/log.md": grant("Log", "agent: robot\naccess: read\ntypes:\n  - event\n") });
-  assert.match((await t.agent.use("find_docs", { type: "event" })).text, /What happened, newest first/);
+  assert.match((await t.agent.use("find_docs", { type: "log" })).text, /only when the person grants it the type log by name/);
+  t.hub.push({ "grant/log.md": grant("Log", "agent: robot\naccess: read\ntypes:\n  - log\n") });
+  assert.match((await t.agent.use("find_docs", { type: "log" })).text, /What happened, newest first/);
 });
 
 test("with the ledger off and no agent, nothing is written down", async () => {
@@ -188,7 +188,7 @@ test("the daily files are read like find_docs shows events: an agent needs a gra
   t.hub.push({ "_meta/events/2026-12-10.md": "# What happened on 2026-12-10\n\n- 09:00 Claude, saved: Sand. Asked\n", "_meta/events/2026-12-11.md": long });
   for (const doc of ["/_meta/events/2026-12-10.md", "/_meta/events", "_meta/events/"]) {
     const r = (await t.agent.use("read_doc", { doc })).text;
-    assert.match(r, /only when the person grants it the type event by name/, doc); assert.ok(!r.includes("Sand"));
+    assert.match(r, /only when the person grants it the type log by name/, doc); assert.ok(!r.includes("Sand"));
   }
   assert.ok(!/events/.test((await t.agent.use("read_doc", { doc: "/_meta" })).text));
   const list = (await t.mine.use("read_doc", { doc: "/_meta" })).text;
@@ -196,7 +196,7 @@ test("the daily files are read like find_docs shows events: an agent needs a gra
   assert.equal(list.match(/_meta\/events\/20/g).length, 1, "one line for all days");
   const first = (await t.mine.use("read_doc", { doc: "/_meta/events/2026-12-11.md" })).text, second = (await t.mine.use("read_doc", { doc: "/_meta/events/2026-12-11.md", part: 2 })).text;
   assert.match(first, /\(part 1 of 2\. Read the next one with part 2\.\)/); assert.ok(!first.includes("Note 1299.")); assert.match(second, /Note 1299\. Asked\n*\(part 2 of 2/);
-  t.hub.push({ "grant/log.md": grant("Log", "agent: robot\naccess: read\ntypes:\n  - event\n") });
+  t.hub.push({ "grant/log.md": grant("Log", "agent: robot\naccess: read\ntypes:\n  - log\n") });
   assert.match((await t.agent.use("read_doc", { doc: "/_meta/events/2026-12-10.md" })).text, /Claude, saved: Sand/);
 });
 

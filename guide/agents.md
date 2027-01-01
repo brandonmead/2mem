@@ -87,14 +87,16 @@ These count for every agent. Your own AIs have no such limits.
 ## What they did
 
 2mem writes down what every agent changed, suggested, and was refused. Ask your AI: "What did my agents do this week?" See
-[what happened](objects.md#what-happened). An agent sees that list only when you grant it the type `event` by name.
+[what happened](objects.md#what-happened). An agent sees that list only when you grant it the type `log` by name.
+Before version 2.0.6 this was called `event`. A grant from before then still opens the log, and not your
+[events](objects.md#events-what-comes-up-on-a-day): for those, give it a new grant.
 
 ## A daily brief
 
 An agent can tell you each morning what waits for you: what your other agents suggested, and
 [what 2mem would tidy up](upkeep.md). Grant it the type `suggestion` by name: "Make a grant for the agent assistant, so that it can read the
 types suggestion and item." It then sees every suggestion, whatever area it is about, except confidential ones. If it should also report
-what happened, add the type `event`.
+what happened, add the type `log`, and for what comes up, the type `event`.
 
 - **It cannot answer for you.** You answer in a chat with your own AI, "accept the first two from this morning's brief", or on your 2mem page.
 - **You hear the weekly list once.** As long as such an agent works, the list goes into its brief and your chats leave it out. When the agent

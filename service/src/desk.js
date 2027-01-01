@@ -1,6 +1,7 @@
 // What happens behind the menu on the owner's page: the ledger, the log, possible links, the settings and new documents. The
 // owner is signed in by now, and every form came from this page. Every save goes through the same checks as one from an AI.
 import { countSuggestions, inWords } from "./agents.js";
+import { canComeFirst, coming, dates, yearAhead } from "./calendar.js";
 import { note, eventsFor } from "./events.js";
 import { oneLine, saysAll, typeFile, valuesOf, withSettings } from "./forms.js";
 import { answerLinks, countLinks, openLinks } from "./hints.js";
@@ -66,7 +67,8 @@ export async function ledger(c, wrong, heading) {
   const d = await base(c, "/objects");
   if (!c.meta.ledger) return D.ledgerOffPage(d);
   const asked = c.url.searchParams.get("show") ?? c.show, show = [...D.LEDGER_TABS.map(([k]) => k), "past", "order"].includes(asked) ? asked : "item", at = pageNo(c), size = show === "order" ? IN_ORDER : ENTRIES;
-  const what = show === "order" ? await ordered(d.s, size, (at - 1) * size) : show === "item" ? { board: await onBoard(d.s, {}, IN_COLUMN), past: await countPast(d.s) } : show === "past" ? await past(d.s, ENTRIES, (at - 1) * ENTRIES) : await kept(d.s, show, ENTRIES, (at - 1) * ENTRIES);
+  const only = show === "event" && ["compliance", "meeting", "other", "over", "dates"].includes(c.url.searchParams.get("kind")) ? c.url.searchParams.get("kind") : "";
+  const what = only === "dates" ? { only, ...await dates(d.s, {}, d.today, yearAhead(d.s)) } : show === "event" ? { only, ...await coming(d.s, {}, ENTRIES, (at - 1) * ENTRIES, only === "over" ? { over: true } : { kind: only }) } : show === "order" ? await ordered(d.s, size, (at - 1) * size) : show === "item" ? { board: await onBoard(d.s, {}, IN_COLUMN), past: await countPast(d.s) } : show === "past" ? await past(d.s, ENTRIES, (at - 1) * ENTRIES) : await kept(d.s, show, ENTRIES, (at - 1) * ENTRIES);
   // Right after the ledger was switched on, or after many files came in, 2mem has not seen all of them yet.
   const { done = 0, total = 0 } = JSON.parse(c.meta.progress ?? "{}");
   return D.ledgerPage({ ...d, ...what, show, at, size, wrong, heading, reading: done < total ? { done, total } : null }, saidTo(c));
@@ -80,6 +82,7 @@ export async function changeTask(c) {
   const move = f.get("move") === "yes", change = move || f.get("edit") === "yes", to = [PAST, ORDER, "/"].includes(f.get("to")) ? f.get("to") : "/objects";
   // What went wrong is said above the page it was done on.
   if (to === ORDER) c.show = "order";
+  if (/^event\/.+\.md$/.test(path)) return changeEvent(c, f, path, status);
   if (!/^item\/.+\.md$/.test(path) || !(Object.hasOwn(MOVED, status) || change)) return ledger(c, "2mem did not understand which task this is about, so nothing was changed. Try again from this page.");
   const row = await c.db.prepare("SELECT title, status FROM documents WHERE path = ?").bind(path).first();
   if (!row) return ledger(c, "This task is not there any more, so nothing was changed.");
@@ -112,6 +115,35 @@ export async function changeTask(c) {
   return O.say(place ? (place.place ? `"${title}" is number ${place.place} in your order.` : `"${title}" has no number any more.`) : change ? `Saved: ${title}` : `"${title}" ${MOVED[status]}.`, to);
 }
 
+/** A button under an event. 2mem works out the next date of one that repeats, and says which. */
+async function changeEvent(c, f, path, status) {
+  c.show = "event";
+  const edit = String(f.get("edit") ?? ""), change = ["yes", "show", "move", "skip"].includes(edit), to = f.get("to") === "/" ? "/" : "/objects?show=event", row = await c.db.prepare("SELECT title, status, coalesce((SELECT value FROM facts WHERE path = ?1 AND name = 'date'), '') AS date, coalesce((SELECT value FROM facts WHERE path = ?1 AND name = 'exceptions'), '') AS exceptions FROM documents WHERE path = ?1").bind(path).first();
+  if (!row) return ledger(c, "This event is not there any more, so nothing was changed.");
+  if (!change && !["done", "skipped", "cancelled", "planned"].includes(status)) return ledger(c, "2mem did not understand what to do with this event, so nothing was changed. Try again from this page.");
+  const from = String(f.get("from") ?? ""), on = String(f.get("on") ?? ""), date = oneLine(f.get("date"), 20), done = oneLine(f.get("done_on"), 20);
+  // An AI may have said that it is done already. Then this would finish the one after it as well.
+  const stale = (now) => { const day = String(now.date ?? "").slice(0, 10); return fold(String(now.status ?? "")) !== fold(from) || day !== on ? `Nothing was changed, because "${row.title}" was changed since you opened the page: it is ${now.status} now${day && `, with the date ${day}`}. Below is how it is.` : ""; };
+  if (stale(row)) return ledger(c, stale(row));
+  if (edit === "yes" && date === on) return O.say("Nothing was changed.", to);
+  const one = oneLine(f.get("one"), 20), other = oneLine(f.get("other"), 20), single = ["move", "skip"].includes(edit), had = row.exceptions.split("\n").filter(Boolean);
+  if (edit === "move" && !other) return ledger(c, "Nothing was changed. Choose the new day first, or press Skip it.");
+  const s = c.session(undefined, true);
+  // The same once more with what is on GitHub now, which 2mem can be a minute behind.
+  s.must = (p) => {
+    const now = p.write.find((w) => w.path === path)?.old?.fields; if (!now) return;
+    if (stale(now)) throw new Refusal(stale(now));
+    if (single && [now.exceptions ?? []].flat().join("\n") !== had.join("\n")) throw new Refusal(`Nothing was changed, because other dates of "${row.title}" were changed a moment ago. Try again.`);
+  };
+  const edits = single ? [["exceptions", [...had.filter((x) => !x.startsWith(one)), edit === "skip" ? `${one} skipped` : `${one} to ${other}`]]] : edit === "show" ? [["show", f.get("show") === "year" ? "year" : "next"]] : change ? [["date", date]] : [["status", status], ...(status === "done" && done ? [["last_done", done]] : [])];
+  try {
+    const { unsure } = await updateAsOwner(s, { reason: "Changed on the 2mem page", changes: [{ doc: `/${path}`, edits: edits.map(([field, value]) => ({ op: "set", field, value })) }] });
+    if (unsure) return ledger(c, unsure, UNKNOWN);
+  } catch (e) { return ledger(c, whyNot(e)); }
+  await byOwner(c, single ? `changed one date of the event ${row.title}` : edit === "show" ? `changed which dates of the event ${row.title} are shown` : change ? `gave the event ${row.title} another date` : `set the event ${row.title} to ${status}`, { closed: !!s.touched });
+  return O.say(s.dated?.length ? s.dated.join(" ") : single ? (edit === "skip" ? `"${row.title}" is left out on ${one}.` : `"${row.title}" is on ${other} instead of ${one}.`) : change ? `Saved: ${row.title}` : `"${row.title}" is ${status}.`, to);
+}
+
 /* The log */
 
 export async function log(c) {
@@ -126,11 +158,12 @@ export async function log(c) {
 const agentsOf = async (c) => (await c.db.prepare("SELECT agent FROM apps WHERE agent <> '' ORDER BY agent").all()).results.map((a) => a.agent);
 /** The kind that was asked for, or null. A ledger that is off has none of its types. */
 const typeFor = (d, name) => D.canMake(d).find((t) => t.name === name) ?? null;
+const comesFirst = (d, type) => (type?.ledger && type.name === "event" ? canComeFirst(d.s) : []);
 const usualBack = (c, type) => (type?.ledger ? (type.name === "item" ? "/objects" : `/objects?show=${type.name}`) : "/");
 
 export async function blank(c) {
   const d = await base(c, ""), type = typeFor(d, c.url.searchParams.get("type"));
-  return D.newPage({ ...d, type, agents: await agentsOf(c), back: usualBack(c, type) });
+  return D.newPage({ ...d, type, agents: await agentsOf(c), before: await comesFirst(d, type), back: usualBack(c, type) });
 }
 /** What was chosen for a grant, put into `values`. Returns what is missing. An empty list would mean "all of them", so that is only so when it was chosen in those words. */
 function grantFrom(f, d, values) {
@@ -156,8 +189,10 @@ export async function create(c) {
   const f = await c.request.formData(), d = await base(c, ""), type = typeFor(d, f.get("type"));
   if (!type) return message("Nothing was saved", "This kind of document cannot be made here now. Were objects switched off in the meantime? Go back in your browser to copy what you typed.", { back: ["/new", "Choose another kind"] });
   const values = Object.fromEntries([...f].map(([k, v]) => [k, String(v)])), wrong = type.name === "grant" && grantFrom(f, d, values), title = oneLine(values.title, 200), to = backTo(values.to, usualBack(c, type)), s = c.session(undefined, true);
-  const again = async (wrong, heading) => D.newPage({ ...d, type, values, wrong, heading, agents: await agentsOf(c), back: to });
+  const again = async (wrong, heading) => D.newPage({ ...d, type, values, wrong, heading, agents: await agentsOf(c), before: await comesFirst(d, type), back: to });
   const list = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+  // Chosen from the list, unless it was written in words.
+  if (type.ledger && type.name === "event" && values.often && !String(values["f.repeats"] ?? "").trim()) values["f.repeats"] = values.often;
   const fields = Object.fromEntries(type.fields.map((k) => { const v = String(values[`f.${k.name}`] ?? "").trim(); return [k.name, k.kind === "list" ? list(v) : k.kind === "yes_no" && v ? v === "true" : v]; }).filter(([, v]) => v !== "" && !(Array.isArray(v) && !v.length)));
   if (wrong) return again(wrong);
   if (!title) return again("Give it a title first.");
@@ -176,7 +211,7 @@ export async function create(c) {
     if (unsure) return again(unsure, UNKNOWN);
   } catch (e) { return again(whyNot(e)); }
   await byOwner(c, `wrote ${title}`, { closed: !!s.touched });
-  if (type.name !== "grant") return O.say(`Saved: ${title}${s.loose?.length ? `. This stays plain text, because 2mem found no single document with that title: ${s.loose.map((t) => `[[${t}]]`).join(", ")}` : ""}`, to);
+  if (type.name !== "grant") return O.say(`Saved: ${title}${s.dated?.length ? `. ${s.dated.join(" ")}` : ""}${s.loose?.length ? `. This stays plain text, because 2mem found no single document with that title: ${s.loose.map((t) => `[[${t}]]`).join(", ")}` : ""}`, to);
   // A grant counts only after a yes. The owner made this one themselves, on this page, so that is it.
   const made = await c.db.prepare("SELECT path FROM documents WHERE type = 'grant' AND title = ? AND status = 'asked'").bind(title).first();
   try {

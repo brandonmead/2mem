@@ -29,6 +29,9 @@ export function record(db, note, sha, { updated = null, old = null, types = [], 
   if (N.typeOfPath(path) === "assignment" && /^\/?[^/\s]+\/\S+\.md$/.test(text(f.for_task).trim())) links.set(text(f.for_task).trim().replace(/^\/+/, ""), [text(f.for_task).trim().replace(/^\/+/, ""), 0, "work handed out for this task"]);
   for (const r of N.pointersOf(f, types)) if (r.path !== path) links.set(r.path, [r.path, 1, r.why]);
   for (const r of N.relatesOf(f)) if (r.path !== path) links.set(r.path, [r.path, 1, r.note || r.rel]);
+  // What an event comes after. When that is gone, the event waits for ever, so then there is something to put right.
+  const first = N.typeOfPath(path) === "event" && /^\/?[^/\s]+\/\S+\.md$/.test(text(f.after).trim()) ? text(f.after).trim().replace(/^\/+/, "") : "";
+  if (first && first !== path) links.set(first, [first, 1, "it comes after this one"]);
   const tags = [...new Set(N.tagsOf(f))];
   const extra = [text(f.description), N.aliasesOf(f).join(", "), tags.join(", ").replaceAll("-", " ")].filter(Boolean).join("\n");
   const rows = (body) => N.sections(body).map((s) => [s.level, s.heading, s.text]);
@@ -61,6 +64,8 @@ export function record(db, note, sha, { updated = null, old = null, types = [], 
     out.push(db.prepare("DELETE FROM facts WHERE path = ?").bind(path),
       db.prepare("INSERT OR IGNORE INTO facts (path, name, value) SELECT ?1, value ->> 0, value ->> 1 FROM json_each(?2)").bind(path, JSON.stringify(facts)));
   }
+  // An event can come after this one, or this is an event that does. Then the next run of the background work looks whether it gets its date, see calendar.js.
+  if (kind?.ledger && ["event", "item"].includes(kind.name)) out.push(db.prepare(`INSERT INTO meta (k, v) SELECT 'following', 'yes' WHERE ?2 = 1 OR EXISTS (SELECT 1 FROM links WHERE dst = ?1 AND src > 'event/' AND src < 'event0') ON CONFLICT (k) DO NOTHING`).bind(path, first ? 1 : 0));
 
   // Only rewrite the sections that changed: the same start and end are left alone.
   let start = 0, tail = 0, was = [];
@@ -423,7 +428,7 @@ export const EXCLUDED = (s, f) => [f.search_priority ? "1" : `${priority(s, !!f.
  * it is about and stayed away from the top elsewhere, while with 2 it came second for a question that only shared a word.
  * What is done or dropped stands behind what is still to do.
  */
-const past = (d) => d.status === "deprecated" || (d.type === "item" && ["done", "dropped"].includes(d.status));
+const past = (d) => d.status === "deprecated" || (d.type === "item" && ["done", "dropped"].includes(d.status)) || (d.type === "event" && ["done", "skipped", "cancelled"].includes(d.status));
 export const weight = (d) => (past(d) || d.search_priority === "lower" ? 0.4 : d.search_priority === "higher" ? 1.5 : 1);
 
 /** The best sections for some words, at most two from each note. */

@@ -84,12 +84,15 @@ const listed = (list) => list.join(", ").replace(/, ([^,]*)$/, " and $1");
 /** In words, for the owner who is asked and for the agent itself. */
 export const inWords = (g) => `${g.write ? "read documents, and save or suggest changes to them" : "read documents"}: ${g.types.length ? `of the type ${listed(g.types)}` : "of every type"}, ${
   g.areas.length ? `in the area ${listed(g.areas)}` : "in every area that is not confidential"}${g.until ? `, until ${g.until}` : ", without an end date"}`;
-const grantOf = (f) => ({ agent: agentName(f.agent), write: f.access === "write", until: String(f.until ?? "").slice(0, 10), areas: [f.areas ?? []].flat().flatMap(lines).map(N.areaKey), types: [f.types ?? []].flat().flatMap(lines).map((t) => t.toLowerCase()) });
+/** `log`: a grant from before 2.0.6, when the log went by the name "event". It still opens that, and not the events there are now. */
+const grantOf = (f, log = false) => ({ agent: agentName(f.agent), write: f.access === "write", until: String(f.until ?? "").slice(0, 10), areas: [f.areas ?? []].flat().flatMap(lines).map(N.areaKey), types: [f.types ?? []].flat().flatMap(lines).map((t) => t.toLowerCase()).map((t) => (log && t === "event" ? "log" : t)) });
+/** Is this grant one of those? They were written down when 2mem was updated, see store.js. */
+export const isLogGrant = (meta, id) => !!id && JSON.parse(meta?.log_grants ?? "[]").includes(id);
 const alsoBriefs = (g) => (briefs(g) ? " It would also see every suggestion that waits for you, whatever area it is about, except confidential ones. It cannot answer them." : "");
-export const grantInWords = (fields) => { const g = grantOf(fields); return `The agent "${g.agent}" could then ${inWords(g)}.${alsoBriefs(g)}`; };
+export const grantInWords = (fields, log) => { const g = grantOf(fields, log); return `The agent "${g.agent}" could then ${inWords(g)}.${alsoBriefs(g)}`; };
 /** The same on the owner's list of grants, where "access: read" alone would hide that it is for everything. `over`: its last day is past. */
-export const grantSays = (fields, status, today, areas = []) => {
-  const g = grantOf(fields), over = !!g.until && g.until < today, now = status === "given" && !over, shut = g.areas.filter((n) => areas.some((a) => a.confidential && a.name === n));
+export const grantSays = (fields, status, today, areas = [], log = false) => {
+  const g = grantOf(fields, log), over = !!g.until && g.until < today, now = status === "given" && !over, shut = g.areas.filter((n) => areas.some((a) => a.confidential && a.name === n));
   return { over, text: `The agent "${g.agent}" ${now ? "may" : status === "asked" ? "could then" : "could"} ${inWords(g)}.${shut.length ? ` It sees nothing in ${listed(shut)}, because an agent never sees a confidential area.` : ""}${now || status === "asked" ? alsoBriefs(g) : ""}` };
 };
 /** An agent that tells the owner what waits for them, such as in a daily brief. Only when the grant names it. */
@@ -102,12 +105,12 @@ export async function hasBriefer(s) {
 }
 
 /** Every grant the owner gave that has not ended. Looked for by folder, because every call of an agent asks this, and the whole library has no other order to look in. */
-export const GRANTS = `SELECT d.path, json_group_object(x.name, x.value) AS f FROM documents d JOIN facts x ON x.path = d.path
+export const GRANTS = `SELECT d.path, d.id, (SELECT v FROM meta WHERE k = 'log_grants') AS log_grants, json_group_object(x.name, x.value) AS f FROM documents d JOIN facts x ON x.path = d.path
   WHERE d.path > 'grant/' AND d.path < 'grant0' AND d.status = 'given' GROUP BY d.path ORDER BY d.path`;
 export async function grants(db, zone) {
   const { results } = await db.prepare(GRANTS).all();
   const day = localDay(now(), zone);
-  return results.map((r) => ({ path: r.path, ...grantOf(JSON.parse(r.f)) })).filter((g) => !g.until || g.until >= day);
+  return results.map((r) => ({ path: r.path, ...grantOf(JSON.parse(r.f), isLogGrant(r, r.id)) })).filter((g) => !g.until || g.until >= day);
 }
 export async function loadGrants(s) {
   if (isAgent(s)) s.grants = (await grants(s.db, s.meta.zone)).filter((g) => g.agent === s.app.agent);

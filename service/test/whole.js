@@ -504,7 +504,7 @@ test("10a. an agent sees what it was granted, and the owner accepts what it sugg
   await owner.go("/suggestions", { form: { id: second, answer: "no" } });
   await claude.use("create_doc", { docs: [{ type: "item", title: "Paint the door", description: "The front door.", area: "home", body: "Green." }] });
   assert.match((await claude.use("find_docs", { type: "board" })).text, /^\(The text below [^\n]*\)\n\nSuggested by an AI[\s\S]*To do \(1\):\n- \[Paint the door\]/);
-  const log = (await claude.use("find_docs", { type: "event" })).text;
+  const log = (await claude.use("find_docs", { type: "log" })).text;
   assert.match(log, /What happened, newest first/); assert.match(log, /Robot, declined: /); assert.match(log, /Robot, accepted: /); assert.match(log, /Robot, suggested: /); assert.match(log, /the owner: Robot: works alone/);
   await owner.go("/apps", { form: { id, do: "pause" } });
   assert.match((await robot.use("find_docs", {})).text, /^NOT DONE\. The person has paused this agent/);
