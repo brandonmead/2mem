@@ -269,7 +269,7 @@ test("the same new document sent again is already saved, also after 2mem added a
 test("two new documents sent while 2mem is paused: a link by title leads to the new one, also when it gets another name", async () => {
   const t = await start({ "concept/trip.md": note({ title: "Trip", body: "The old trip." }) }); t.day.over = true;
   await t.me.create(doc("Trip", "To Rome."), doc("Packing", "For [[Trip]] we need a bag.")); await t.night(12);
-  assert.match(body(t, "concept/packing.md"), /\]\(\/concept\/trip-2026/);
+  assert.match(body(t, "concept/packing.md"), /\]\(\/concept\/trip-\d{4}-/);
 });
 
 test("finding code, comments and links in 100 KB is quick, whatever is in it", () => {

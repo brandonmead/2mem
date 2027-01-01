@@ -193,12 +193,13 @@ test("a long list comes in pages, without gaps or repeats", async () => {
 test("a database from before this version is extended, and nothing in it is lost", async () => {
   const db = new FakeD1();
   await loadMeta(db);
-  for (const c of ["locked", "created", "copied", "search_priority"]) db.db.exec(`ALTER TABLE documents DROP COLUMN ${c}`);
+  for (const t of ["in", "moved", "dated"]) db.db.exec(`DROP TRIGGER documents_${t}`);
+  for (const c of ["locked", "created", "copied", "search_priority", "since"]) db.db.exec(`ALTER TABLE documents DROP COLUMN ${c}`);
   for (const c of ["agent", "paused", "quiet", "heard", "hour", "calls"]) db.db.exec(`ALTER TABLE apps DROP COLUMN ${c}`);
   db.db.exec("ALTER TABLE asks DROP COLUMN strict; INSERT INTO apps VALUES ('a9', 'c9', 'Gemini', 'gemini.google.com', 1, 0, 5)");
   db.db.exec("UPDATE meta SET v = '1' WHERE k = 'schema'; INSERT INTO meta VALUES ('zone', 'UTC'); INSERT INTO documents VALUES ('concept/x.md', 'abc', 'n1', 'concept', 'X', '', 'stable', 'home', 0, 5, NULL, '[]')");
   const meta = await loadMeta(db);
-  assert.equal(meta.schema, "10"); assert.equal(meta.zone, "UTC");
+  assert.equal(meta.schema, "11"); assert.equal(meta.zone, "UTC");
   // An AI that was connected already stays the owner's own, and is not called unused right after the update.
   const app = await db.prepare("SELECT agent, paused, confidential, heard > unixepoch() - 60 AS now FROM apps").first();
   assert.deepEqual({ ...app }, { agent: "", paused: 0, confidential: 1, now: 1 });
@@ -211,11 +212,11 @@ test("the update from 1.1.1 keeps everything, also when the old version was put 
   db.db.exec("INSERT INTO meanings (path, sha, marks, v) VALUES ('concept/x.md', 'abc', '[]', 'old'); ALTER TABLE meanings DROP COLUMN rough; ALTER TABLE meanings DROP COLUMN compared; UPDATE meta SET v = '2' WHERE k = 'schema'");
   const row = async () => ({ ...(await db.prepare("SELECT * FROM meanings").first()) });
   let meta = await loadMeta(db);
-  assert.deepEqual([meta.schema, meta.roughen], ["10", "yes"]);
+  assert.deepEqual([meta.schema, meta.roughen], ["11", "yes"]);
   assert.deepEqual(await row(), { path: "concept/x.md", sha: "abc", marks: "[]", v: "old", rough: null, compared: "" });
   // 1.1.1 knows nothing about the new column, so what it left there may belong to an older text.
   db.db.exec("UPDATE meanings SET rough = 'stale'; UPDATE meta SET v = '2' WHERE k = 'schema'; DELETE FROM meta WHERE k = 'roughen'");
   meta = await loadMeta(db);
-  assert.deepEqual([meta.schema, meta.roughen], ["10", "yes"]);
+  assert.deepEqual([meta.schema, meta.roughen], ["11", "yes"]);
   assert.equal((await row()).rough, null);
 });

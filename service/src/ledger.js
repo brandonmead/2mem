@@ -129,7 +129,7 @@ async function inOrder(s, f, limit, skip, first = 0) {
   const field = (name) => `(SELECT substr(value, 1, 200) FROM facts WHERE path = d.path AND name = '${name}')`;
   const { results } = await s.db.prepare(`WITH open AS (SELECT ${M.columns(s)}, ${dueDay(s, field("due"))} AS due, ${field("due")} AS due_at, ${field("next_move")} AS next_move, ${field("importance")} AS importance, ${field("agent")} AS agent, ${field("rank")} AS written
       FROM documents d WHERE ${where.join(" AND ")} AND d.status NOT IN ('done', 'dropped')),
-    sorted AS (SELECT *, CASE WHEN status <> 'suggested' THEN ${asRank("written")} END AS rank, CASE WHEN status = 'suggested' THEN 6 WHEN due < ? THEN 0 WHEN status = 'waiting' AND updated < ? THEN 1 WHEN due <= ? THEN 2
+    sorted AS (SELECT *, CASE WHEN status <> 'suggested' THEN ${asRank("written")} END AS rank, CASE WHEN status = 'suggested' THEN 6 WHEN due < ? THEN 0 WHEN status = 'waiting' AND since < ? THEN 1 WHEN due <= ? THEN 2
       WHEN status = 'active' THEN 3 WHEN status = 'waiting' THEN 5 ELSE 4 END AS part FROM open),
     placed AS (SELECT *, CASE WHEN rank IS NOT NULL THEN row_number() OVER (PARTITION BY rank IS NULL ORDER BY rank, ${ROUGHLY}) END AS place FROM sorted)
     SELECT *, count(*) OVER () AS total FROM placed ${first ? `WHERE part <= 3 OR (importance = 'high' AND status = 'queued') OR place <= ${first}` : ""}
@@ -214,9 +214,9 @@ export async function onBoard(s, f, most = IN_COLUMN) {
   const { where, args } = M.filters(s, { ...f, type: "item" }), week = dayStart(shift(localDay(now(), s.meta.zone), -7), s.meta.zone);
   const field = (name) => `(SELECT substr(value, 1, 200) FROM facts WHERE path = d.path AND name = '${name}')`;
   const { results } = await s.db.prepare(`WITH all_items AS (SELECT ${M.columns(s)}, ${dueDay(s, field("due"))} AS due, ${field("due")} AS due_at, ${field("agent")} AS agent, ${field("importance")} AS importance, ${field("next_move")} AS next_move, ${field("rank")} AS written FROM documents d WHERE ${where.join(" AND ")}
-      AND (d.status IN ('suggested', 'queued', 'active', 'waiting') OR (d.status = 'done' AND d.updated >= ?))),
+      AND (d.status IN ('suggested', 'queued', 'active', 'waiting') OR (d.status = 'done' AND d.since >= ?))),
     ranked AS (SELECT *, CASE WHEN status NOT IN ('done', 'suggested') THEN ${asRank("written")} END AS rank FROM all_items),
-    placed AS (SELECT *, count(*) OVER (PARTITION BY status) AS n, row_number() OVER (PARTITION BY status ORDER BY CASE WHEN status = 'done' THEN updated END DESC, rank IS NULL, rank, ${ROUGHLY}) AS place FROM ranked)
+    placed AS (SELECT *, count(*) OVER (PARTITION BY status) AS n, row_number() OVER (PARTITION BY status ORDER BY CASE WHEN status = 'done' THEN since END DESC, rank IS NULL, rank, ${ROUGHLY}) AS place FROM ranked)
     SELECT * FROM placed WHERE place <= ? ORDER BY status, place`).bind(...args, week, most).all();
   return Map.groupBy(results.map((d) => ({ ...d, due: exactDue(s, d) })), (d) => d.status);
 }

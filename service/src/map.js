@@ -2,6 +2,7 @@
 // The notes always win: whatever the map says can be thrown away and worked out again.
 import { isAgent, within } from "./agents.js";
 import { keep } from "./check.js";
+import { goneList } from "./closed.js";
 import { LEDGER_PRINT, ledgerTypes } from "./ledger.js";
 import * as N from "./note.js";
 import { baselineOf, moveHead, setMeta, sha256 } from "./store.js";
@@ -97,6 +98,9 @@ function* chunks(rows, limit = 600_000) {
 
 export const forget = (db, path) => ["documents WHERE path", "tags WHERE path", "names WHERE path", "links WHERE src", "sections WHERE path", "meanings WHERE path", "hints WHERE path", "facts WHERE path"]
   .map((t) => db.prepare(`DELETE FROM ${t} = ?`).bind(path));
+
+/** A new file name is no new state: the row moves along first, and the rest of it is written again under the new name. */
+export const moveRow = (db, from, to) => db.prepare("UPDATE OR IGNORE documents SET path = ?2 WHERE path = ?1").bind(from, to);
 
 /** Only a key to look names up by. It is kept in the database, so it stays as it is: up to the first vowel sign, in a script that has those. */
 const firstWord = (s) => N.fold(s).match(/[\p{L}\p{N}]+/u)?.[0] ?? "";
@@ -278,7 +282,8 @@ export async function catchUp(s, { files = STEP_FILES, bytes = STEP_BYTES } = {}
     if (step.length) await setMeta(db, "trying", null).run();
     throw e;
   }
-  const work = [...first, ...gone.flatMap((p) => forget(db, p)), ...aside.flatMap((t) => setAside(db, t))];
+  const became = new Map(gone.length ? goneList(meta).filter((g) => g.to && here.has(g.to) && !have.has(g.to)).map((g) => [g.path, g.to]) : []);
+  const work = [...first, ...gone.flatMap((p) => [...(became.has(p) ? [moveRow(db, p, became.get(p))] : []), ...forget(db, p)]), ...aside.flatMap((t) => setAside(db, t))];
   for (const file of got) {
     if (!file) continue;
     try {
@@ -361,7 +366,7 @@ export function priority(s, inArea = false) {
   return `CASE d.search_priority WHEN 'normal' THEN ''${types || areas ? ` WHEN '' THEN ${areas ? `CASE d.area${areas} ELSE ${byType} END` : byType}` : ""} ELSE d.search_priority END`;
 }
 
-export const columns = (s) => `d.path, d.sha, d.id, d.type, d.title, d.description, d.status, d.area, d.confidential, d.size, d.updated, d.problems, d.locked, d.created, d.copied, ${priority(s)} AS search_priority, ${OUTDATED} AS outdated`;
+export const columns = (s) => `d.path, d.sha, d.id, d.type, d.title, d.description, d.status, d.area, d.confidential, d.size, d.updated, d.problems, d.locked, d.created, d.copied, d.since, ${priority(s)} AS search_priority, ${OUTDATED} AS outdated`;
 /** SQL: a yes to a version that is not the one the document has now. See isApproved in ledger.js. An empty sha waits to be read again. */
 const OUTDATED = `CASE WHEN d.type = 'approval' AND d.status = 'given' THEN NOT EXISTS (SELECT 1 FROM facts fd JOIN facts fv ON fv.path = fd.path AND fv.name = 'version'
   JOIN documents t ON t.path = ltrim(fd.value, '/') WHERE fd.path = d.path AND fd.name = 'doc' AND t.sha IN (fv.value, '')) ELSE 0 END`;
@@ -394,6 +399,7 @@ export function filters(s, f) {
   if (f.status) is("d.status = ?", f.status);
   if (f.search_priority) is(`${priority(s)} = ?`, f.search_priority === "normal" ? "" : f.search_priority);
   if (f.changed_since) is("d.updated >= ?", dayStart(f.changed_since, s.meta.zone));
+  if (f.unmoved_since) is("d.since < ?", dayStart(f.unmoved_since, s.meta.zone));
   if (f.locked) where.push("d.locked = 1");
   for (const t of f.tags ?? []) is("d.path IN (SELECT path FROM tags WHERE tag = ?)", t);
   for (const [name, value] of f.fields ?? []) {
@@ -481,7 +487,7 @@ export async function list(s, f, limit, skip = 0) {
   const { where, args } = filters(s, f);
   // Counted on its own: in one statement every document would count as four rows read instead of two.
   const [page, count] = await s.db.batch([
-    s.db.prepare(`SELECT ${columns(s)} FROM documents d WHERE ${where.join(" AND ")} ORDER BY d.updated IS NULL, d.updated DESC, d.title, d.path LIMIT ? OFFSET ?`).bind(...args, limit, skip),
+    s.db.prepare(`SELECT ${columns(s)} FROM documents d WHERE ${where.join(" AND ")} ORDER BY ${f.unmoved_since ? "d.since" : "d.updated IS NULL, d.updated DESC"}, d.title, d.path LIMIT ? OFFSET ?`).bind(...args, limit, skip),
     s.db.prepare(`SELECT count(*) AS n FROM documents d WHERE ${where.join(" AND ")}`).bind(...args)]);
   return { notes: page.results, total: page.results.length ? count.results[0].n : 0 };
 }

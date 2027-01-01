@@ -3,7 +3,7 @@
 import pkg from "../package.json" with { type: "json" };
 import { TYPES } from "./note.js";
 
-const SCHEMA = 10;
+const SCHEMA = 11;
 
 // What every document was like at the last check: which version, and how much text. `closed` is about confidential ones.
 const BASELINE = "CREATE TABLE IF NOT EXISTS baseline (path TEXT PRIMARY KEY, sha TEXT NOT NULL, title TEXT NOT NULL, closed INTEGER NOT NULL, chars INTEGER NOT NULL) WITHOUT ROWID";
@@ -15,8 +15,19 @@ const TABLES = [
   `CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS documents (path TEXT PRIMARY KEY, sha TEXT NOT NULL, id TEXT, type TEXT NOT NULL, title TEXT NOT NULL,
      description TEXT NOT NULL, status TEXT NOT NULL, area TEXT NOT NULL, confidential INTEGER NOT NULL, size INTEGER NOT NULL,
-     updated TEXT, problems TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0, created TEXT, copied TEXT, search_priority TEXT NOT NULL DEFAULT '') WITHOUT ROWID`,
+     updated TEXT, problems TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0, created TEXT, copied TEXT, search_priority TEXT NOT NULL DEFAULT '', since TEXT) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS documents_id ON documents (id)`,
+  // `since`: when a document came into the state it is in, which an edit of anything else leaves alone. The database keeps it
+  // itself, so that it also stays right while an older version of 2mem is put back for a while. Without a known day it waits for one.
+  `CREATE TRIGGER IF NOT EXISTS documents_in AFTER INSERT ON documents WHEN new.since IS NULL BEGIN
+     UPDATE documents SET since = new.updated WHERE path = new.path; END`,
+  // When no day came with the change, the one that is there belongs to the change before it.
+  `CREATE TRIGGER IF NOT EXISTS documents_moved AFTER UPDATE OF status ON documents WHEN old.status <> new.status BEGIN
+     UPDATE documents SET since = CASE WHEN new.updated IS old.updated AND new.updated IS NOT NULL THEN strftime('%Y-%m-%dT%H:%M:%SZ', 'now') ELSE new.updated END WHERE path = new.path; END`,
+  `CREATE TRIGGER IF NOT EXISTS documents_dated AFTER UPDATE OF updated ON documents WHEN new.since IS NULL AND new.updated IS NOT NULL BEGIN
+     UPDATE documents SET since = new.updated WHERE path = new.path AND since IS NULL; END`,
+  // What came into its state before this moment may have been in it for longer than `since` says.
+  `INSERT INTO meta (k, v) VALUES ('since_from', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT (k) DO NOTHING`,
   `CREATE TABLE IF NOT EXISTS tags (tag TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (tag, path)) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS tags_path ON tags (path)`,
   // The fields that only one type of document has, such as the day a task was promised for.
@@ -117,6 +128,8 @@ const CHANGES = {
     "ALTER TABLE apps ADD COLUMN heard INTEGER NOT NULL DEFAULT 0", "UPDATE apps SET heard = unixepoch() WHERE heard = 0", "ALTER TABLE asks ADD COLUMN strict INTEGER NOT NULL DEFAULT 0"],
   9: ["ALTER TABLE apps ADD COLUMN hour INTEGER NOT NULL DEFAULT 0", "ALTER TABLE apps ADD COLUMN calls INTEGER NOT NULL DEFAULT 0"],
   10: ["ALTER TABLE meanings ADD COLUMN compared TEXT NOT NULL DEFAULT ''"],
+  // The last change of any kind is the earliest day that is sure.
+  11: ["ALTER TABLE documents ADD COLUMN since TEXT", "UPDATE documents SET since = updated WHERE since IS NULL"],
 };
 
 /** Everything in `meta`, creating the tables the first time. */
