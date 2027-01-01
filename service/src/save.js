@@ -286,7 +286,7 @@ async function followedLinks(s, value, list) {
 async function mapSaved(s, head, commit, write, p) {
   const ledger = s.meta.ledger, rules = write.some((w) => w.path !== N.SETTINGS_PATH && isRule(w.path));
   try {
-    const work = [moveHead(s.db, head, commit), ...saveArrived(s), ...p.remove.flatMap((r) => M.forget(s.db, r.path)), ...letGo(s.db, p), ...goneWork(s, head, p, write), ...M.toLearn(s, write.length),
+    const work = [moveHead(s.db, head, commit), ...saveArrived(s), ...(p.renamed ? [M.moveRow(s.db, p.renamed.from, p.renamed.to)] : []), ...p.remove.flatMap((r) => M.forget(s.db, r.path)), ...letGo(s.db, p), ...goneWork(s, head, p, write), ...M.toLearn(s, write.length),
       ...lookLater(s, write.filter((w) => w.note && !w.linkOnly).map((w) => ({ path: w.path, text: w.added ?? "", fresh: !w.old, skip: !!w.note.fields.copied || confidentialNow(s, w.note.fields) || N.isWorkArea(N.areaOf(w.note.fields)) })), isAgent(s) || s.suggested),
       ...takenOut(s, write.filter((w) => w.note && w.old && !w.linkOnly).map((w) => ({ path: w.path, was: linkedIn(s, w.old).filter((to) => !p.remove.some((r) => r.path === to)), now: linkedIn(s, w.note) })))];
     for (const w of write) {

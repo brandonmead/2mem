@@ -55,6 +55,9 @@ them. [An agent](agents.md) can suggest a place, but not take one.
 **The board** shows the same tasks side by side: suggested, to do, being worked on, waiting, and finished in the last 7 days. You can ask for
 one area, or for what one agent works on.
 
+**What is stuck** shows from version 2.0.5: lists say since when a task is in its state, whatever was written in it since. Ask for example
+"which tasks are in the same state since before December?"
+
 ## The six kinds of object
 
 | Type | What it is for |

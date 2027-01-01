@@ -142,5 +142,8 @@ Edit the file on GitHub. 2mem reads it again the next time it is used, and looks
 - A document cannot change its type. Your AI can make a new one of the right type and delete the old one, with your yes.
 - You can list documents by your own type and state: "which recipes are still to try?" You can also ask by your other fields, such as
   "which recipes are for dinner?"
+- From version 2.0.5, lists also say since when a document is in its state. Writing in it, or giving it another name, does not change that
+  day. So you can ask for what is stuck: "which recipes are still to try since before March?" Before you had version 2.0.5 these days were
+  not kept: there 2mem counts from the last change, and says "or longer". A step made on GitHub counts from when 2mem sees it.
 - If you [go back to a version before 1.3.0](help.md#going-back-to-the-version-before), documents of your own types are not found there.
   Nothing happens to them on GitHub, and they are back as soon as you [return to the newer version](help.md#going-back-to-the-version-before).

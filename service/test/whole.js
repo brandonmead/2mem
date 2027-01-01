@@ -570,6 +570,18 @@ test("10d. an agent: a step that is not allowed is refused, a change waits, a br
   assert.match(hub.text("item/clean-the-gutter.md"), /status: done/);
 });
 
+test("10e. since when a task is in its state: kept by the database itself, also through a step and another name", async () => {
+  const list = async (more = {}) => (await claude.use("find_docs", { type: "item", ...more })).text, far = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const edit = (doc, e) => claude.use("update_doc", { changes: [{ doc, edits: [e] }] });
+  assert.match((await claude.use("create_doc", { docs: [{ type: "item", title: "Oil the hinges", description: "They squeak.", area: "home", body: "All six." }] })).text, /^Saved/);
+  assert.match(await list(), /\[Oil the hinges\][^\n]*\(item, queued since \d{4}-\d\d-\d\d,/);
+  assert.match((await edit("Oil the hinges", { op: "set", field: "status", value: "active" })).text, /^Saved/);
+  assert.match((await edit("Oil the hinges", { op: "rename", title: "Oil the gate" })).text, /^Saved/);
+  assert.match(await list(), /\[Oil the gate\][^\n]*\(item, active since \d{4}-\d\d-\d\d,/);
+  assert.match(await list({ unmoved_since: far(2) }), /Oil the gate/);
+  assert.doesNotMatch(await list({ unmoved_since: far(-2) }), /Oil the gate/);
+});
+
 test("11. strangers cannot fill the database with apps", async () => {
   let last = 201;
   for (let i = 0; i < 25 && last === 201; i++) last = await new Ai(`a${i}`, "https://x.example.com/cb").register();
